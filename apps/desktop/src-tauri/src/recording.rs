@@ -83,8 +83,8 @@ pub const EVENT_SOURCE_SILENCE: &str = "recording-source-silence";
 
 const SYSTEM_LABEL: &str = "system audio";
 
-/// How often the mixer checks whether the default output device has moved.
-const DEFAULT_OUTPUT_POLL: Duration = Duration::from_secs(1);
+/// How often the mixer checks for output device or capture format changes.
+const SYSTEM_SOURCE_POLL: Duration = Duration::from_secs(1);
 
 /// Silence on system audio this long, mid-recording, is worth telling the user about.
 const SOURCE_SILENCE_WARN_AFTER: Duration = Duration::from_secs(10);
@@ -282,7 +282,6 @@ fn resolve_output_device(host: &Host, device_id: Option<&str>) -> Result<Device,
 
 struct ResolvedDevice {
     device: Device,
-    config: cpal::SupportedStreamConfig,
     label: &'static str,
 }
 
@@ -297,21 +296,46 @@ fn resolve_sources(
     let mut resolved = Vec::new();
     if source.captures_microphone() {
         let device = resolve_device(host, device_id)?;
-        let config = device
-            .default_input_config()
-            .map_err(|e| format!("failed to read default input config: {e}"))?;
-        resolved.push(ResolvedDevice { device, config, label: "microphone" });
+        resolved.push(ResolvedDevice { device, label: "microphone" });
     }
     if source.captures_system() {
         let device = resolve_output_device(host, output_device_id)?;
-        // An output device has no input config to read; what it can be
-        // captured at is what it plays at.
-        let config = device
-            .default_output_config()
-            .map_err(|e| format!("failed to read default output config: {e}"))?;
-        resolved.push(ResolvedDevice { device, config, label: "system audio" });
+        resolved.push(ResolvedDevice { device, label: SYSTEM_LABEL });
     }
     Ok(resolved)
+}
+
+fn capture_config(device: &Device, label: &'static str) -> Result<cpal::SupportedStreamConfig, String> {
+    if label == SYSTEM_LABEL {
+        // An output device has no input config to read; what it can be
+        // captured at is what it plays at.
+        device
+            .default_output_config()
+            .map_err(|e| format!("failed to read default output config: {e}"))
+    } else {
+        device
+            .default_input_config()
+            .map_err(|e| format!("failed to read default input config: {e}"))
+    }
+}
+
+fn open_sources(resolved: Vec<ResolvedDevice>, mut target_rate: Option<u32>) -> Result<(Vec<Source>, u32), String> {
+    let mut sources = Vec::new();
+    for r in resolved {
+        // Building the microphone stream can switch a Bluetooth profile:
+        // AirPods output goes from 48000 stereo to 24000 mono when this app
+        // or Zoom opens its mic. Read each config just before building, or
+        // cpal can fail with "timeout waiting for sample rate update for device".
+        let config = capture_config(&r.device, r.label)?;
+        // Mix at the microphone's own rate when it is in play, so the
+        // signal that matters most is the one that is not resampled.
+        let rate = *target_rate.get_or_insert(config.sample_rate());
+        sources.push(open_source(&r.device, config, r.label, rate)?);
+    }
+    let rate = target_rate
+        .filter(|_| !sources.is_empty())
+        .ok_or_else(|| "No audio source selected.".to_string())?;
+    Ok((sources, rate))
 }
 
 fn start_sources(sources: &[Source]) -> Result<(), String> {
@@ -323,9 +347,10 @@ fn start_sources(sources: &[Source]) -> Result<(), String> {
     Ok(())
 }
 
-/// Replaces the live sources with the requested ones. The new streams open and
-/// start before the old ones are released, so a device that fails leaves the
-/// current capture untouched and reports its error.
+/// Replaces the live sources with the requested ones. Microphone streams open
+/// and start before the old ones are released; system audio must be released
+/// first. A failed switch keeps the active selection, so the next poll restores
+/// its system audio within about a second (plus the time needed to reopen).
 fn swap_sources(
     host: &Host,
     change: &SourceChange,
@@ -339,10 +364,10 @@ fn swap_sources(
         change.device_id.as_deref(),
         change.output_device_id.as_deref(),
     )?;
-    let mut next = resolved
-        .into_iter()
-        .map(|r| open_source(&r.device, r.config, r.label, target_rate))
-        .collect::<Result<Vec<_>, _>>()?;
+    if change.source.captures_system() {
+        release_system_source(sources, peaks);
+    }
+    let (mut next, _) = open_sources(resolved, Some(target_rate))?;
     start_sources(&next)?;
     for old in sources.drain(..) {
         peaks.record(old.label, old.resampler.peak);
@@ -486,6 +511,8 @@ struct Source {
     label: &'static str,
     /// The device this stream was opened on, to notice when the default moves.
     device_id: Option<String>,
+    /// The format callbacks and the resampler expect until the stream is reopened.
+    config: cpal::SupportedStreamConfig,
     buffer: SharedBuffer,
     resampler: Resampler,
     /// System audio only: a microphone's room tone sits near the threshold and
@@ -621,39 +648,55 @@ fn open_source(
         device_id: device.id().ok().map(|id| id.to_string()),
         buffer,
         resampler: Resampler::new(config.sample_rate(), target_rate),
+        config,
         watch: (label == SYSTEM_LABEL).then(|| SourceSilence::new(Instant::now())),
         _stream: stream,
     })
 }
 
-/// Re-opens system audio on the current default output when that default has
-/// moved (headphones -> speakers, or the device was unplugged). The old stream
-/// is replaced only after the new one is playing.
-fn follow_default_output(
+fn system_source_matches(
+    open: Option<(Option<&str>, &cpal::SupportedStreamConfig)>,
+    device_id: Option<&str>,
+    config: &cpal::SupportedStreamConfig,
+) -> bool {
+    open.is_some_and(|(open_id, open_config)| open_id == device_id && open_config == config)
+}
+
+fn release_system_source(sources: &mut Vec<Source>, peaks: &mut PeakLog) {
+    if let Some(index) = sources.iter().position(|s| s.label == SYSTEM_LABEL) {
+        // cpal's macOS loopback uses one fixed aggregate-device UID per
+        // process. Drop the old system stream before opening another, or
+        // the build fails with "Illegal operation".
+        let old = sources.remove(index);
+        peaks.record(old.label, old.resampler.peak);
+        drop(old);
+    }
+}
+
+/// Re-opens system audio when its device or format changes, including an
+/// explicit Bluetooth output switching profiles mid-recording. A failed
+/// reopen leaves no system source, so the next poll tries again.
+fn refresh_system_source(
     host: &Host,
+    output_device_id: Option<&str>,
     target_rate: u32,
-    sources: &mut [Source],
+    sources: &mut Vec<Source>,
     peaks: &mut PeakLog,
 ) -> Result<bool, String> {
-    let Some(index) = sources.iter().position(|s| s.label == SYSTEM_LABEL) else {
-        return Ok(false);
-    };
-    let Some(default) = host.default_output_device() else {
-        return Ok(false);
-    };
-    let default_id = default.id().ok().map(|id| id.to_string());
-    if default_id.is_none() || default_id == sources[index].device_id {
+    let device = resolve_output_device(host, output_device_id)?;
+    let device_id = device.id().ok().map(|id| id.to_string());
+    let config = capture_config(&device, SYSTEM_LABEL)?;
+    let open = sources.iter().find(|s| s.label == SYSTEM_LABEL)
+        .map(|s| (s.device_id.as_deref(), &s.config));
+    if system_source_matches(open, device_id.as_deref(), &config) {
         return Ok(false);
     }
-    let config = default
-        .default_output_config()
-        .map_err(|e| format!("failed to read default output config: {e}"))?;
-    let next = open_source(&default, config, SYSTEM_LABEL, target_rate)?;
+    release_system_source(sources, peaks);
+    let next = open_source(&device, config, SYSTEM_LABEL, target_rate)?;
     next._stream
         .play()
         .map_err(|e| format!("failed to start the {SYSTEM_LABEL} stream: {e}"))?;
-    let old = std::mem::replace(&mut sources[index], next);
-    peaks.record(old.label, old.resampler.peak);
+    sources.push(next);
     Ok(true)
 }
 
@@ -708,21 +751,8 @@ pub fn start_recording(
         let host = cpal::default_host();
         type Setup = (Vec<Source>, WavWriter<BufWriter<File>>, u32);
         let setup = (|| -> Result<Setup, String> {
-            // Resolve every device and format BEFORE opening anything, so
-            // the mixer's rate is known when the sources are built.
             let resolved = resolve_sources(&host, source, device_id.as_deref(), output_device_id.as_deref())?;
-
-            // Mix at the microphone's own rate when it is in play, so the
-            // signal that matters most is the one that is not resampled.
-            let target_rate = resolved
-                .first()
-                .map(|r| r.config.sample_rate())
-                .ok_or_else(|| "No audio source selected.".to_string())?;
-
-            let sources = resolved
-                .into_iter()
-                .map(|r| open_source(&r.device, r.config, r.label, target_rate))
-                .collect::<Result<Vec<_>, _>>()?;
+            let (sources, target_rate) = open_sources(resolved, None)?;
 
             let spec = WavSpec {
                 channels: 1,
@@ -764,9 +794,11 @@ pub fn start_recording(
         let mut auto_stopped = false;
         let mut silence = SilenceWatch::new(silence_limit, started);
         let mut peaks = PeakLog::default();
-        // A system source with no explicit device follows the OS default output.
-        let mut follow_output = source.captures_system() && output_device_id.is_none();
-        let mut last_default_check = started;
+        // Keep the active selection even when a reopen temporarily loses its
+        // system stream. Explicit devices need format checks too.
+        let mut captures_system = source.captures_system();
+        let mut system_output_device_id = output_device_id;
+        let mut last_system_check = started;
         while !stopped {
             match control_rx.recv_timeout(MIX_TICK) {
                 // Stop signalled, or the sender was dropped (app shutting
@@ -775,7 +807,8 @@ pub fn start_recording(
                 Ok(Control::SetSource(change)) => {
                     let result = swap_sources(&host, &change, target_rate, &mut sources, &mut peaks);
                     if result.is_ok() {
-                        follow_output = change.source.captures_system() && change.output_device_id.is_none();
+                        captures_system = change.source.captures_system();
+                        system_output_device_id = change.output_device_id;
                         announce_audible(&level_app);
                     }
                     let _ = change.reply.send(result);
@@ -783,12 +816,12 @@ pub fn start_recording(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
 
-            if !stopped && follow_output && last_default_check.elapsed() >= DEFAULT_OUTPUT_POLL {
-                last_default_check = Instant::now();
-                match follow_default_output(&host, target_rate, &mut sources, &mut peaks) {
+            if !stopped && captures_system && last_system_check.elapsed() >= SYSTEM_SOURCE_POLL {
+                last_system_check = Instant::now();
+                match refresh_system_source(&host, system_output_device_id.as_deref(), target_rate, &mut sources, &mut peaks) {
                     Ok(true) => announce_audible(&level_app),
                     Ok(false) => {}
-                    Err(err) => eprintln!("[recording] could not follow the default output: {err}"),
+                    Err(err) => eprintln!("[recording] could not refresh system audio: {err}"),
                 }
             }
 
@@ -951,6 +984,40 @@ mod tests {
         // A webview that sends no source at all (or an older stored setting)
         // must not silently start capturing the system's output.
         assert_eq!(AudioSource::default(), AudioSource::Microphone);
+    }
+
+    fn capture_format(rate: u32, channels: u16) -> cpal::SupportedStreamConfig {
+        cpal::SupportedStreamConfig::new(
+            channels,
+            rate,
+            cpal::SupportedBufferSize::Unknown,
+            cpal::SampleFormat::F32,
+        )
+    }
+
+    #[test]
+    fn matching_system_device_and_config_need_no_reopen() {
+        let config = capture_format(48_000, 2);
+        assert!(system_source_matches(Some((Some("airpods"), &config)), Some("airpods"), &config));
+    }
+
+    #[test]
+    fn a_bluetooth_profile_change_needs_a_reopen() {
+        let opened = capture_format(48_000, 2);
+        let current = capture_format(24_000, 1);
+        assert!(!system_source_matches(Some((Some("airpods"), &opened)), Some("airpods"), &current));
+    }
+
+    #[test]
+    fn a_different_system_device_needs_a_reopen() {
+        let config = capture_format(48_000, 2);
+        assert!(!system_source_matches(Some((Some("airpods"), &config)), Some("speakers"), &config));
+    }
+
+    #[test]
+    fn a_missing_system_source_needs_a_reopen() {
+        let config = capture_format(48_000, 2);
+        assert!(!system_source_matches(None, Some("airpods"), &config));
     }
 
     #[test]
