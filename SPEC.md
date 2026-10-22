@@ -247,11 +247,16 @@ history of past runs.
 - **Change the source during a recording (added 2026-10-05, user-requested):**
   changing the audio source, microphone, or captured output device in
   Settings > Voice input while recording switches the live capture at once,
-  and the recording continues in the same file. The new streams open before
-  the old ones close, so a device that fails to open leaves the current
-  capture running and shows the error. Sample rate and output format are fixed
-  at the start, so the file stays one continuous track. A source that was live
-  for only part of the recording still counts toward the silent-source check.
+  and the recording continues in the same file. New microphone streams open
+  before the old ones close, so a microphone that fails to open leaves the
+  current capture running and shows the error. System audio is the exception:
+  cpal's macOS loopback builds its capture device under one fixed identifier,
+  so only one system-audio stream can exist per process, and the old one is
+  closed first; if the switch then fails, the previous selection stays in
+  effect and its system audio is reopened within about a second. Sample rate
+  and output format are fixed at the start, so the file stays one continuous
+  track. A source that was live for only part of the recording still counts
+  toward the silent-source check.
 - **Auto-stop after silence (added 2026-10-06, user-requested, for transcribing
   lecture videos):** Settings > Voice input sets how long audio may stay silent
   before the recording ends by itself: off (default), 5, 10, 20, 30, or 60
@@ -267,11 +272,25 @@ history of past runs.
   output device, so a system-audio source opened on the default output keeps
   reading that device after the default moves, and records silence. When the
   output is "System default", the mixer now checks the default once a second and
-  re-opens system audio on the new device; the old stream is replaced only after
-  the new one plays. Separately, system audio that stays below the audible level
+  re-opens system audio on the new device (closing the old stream first, for the
+  one-stream limit above). Separately, system audio that stays below the audible level
   for 10 seconds while recording is shown in the recording bar, and cleared once
   it is audible again. Microphones are not watched, because room tone sits near
   the threshold. Not verified on Windows hardware yet.
+- **Bluetooth headsets switching to their call profile (added 2026-10-22, user-
+  reported: recording a Zoom meeting failed with "timeout waiting for sample rate
+  update for device").** A Bluetooth headset such as AirPods drops its output
+  from 48 kHz stereo to a 24 kHz mono call profile as soon as anything opens its
+  microphone, whether Zoom or this app's own microphone source, and returns when
+  the microphone is released. Two consequences, both handled: each source's
+  format is read immediately before its stream opens, never ahead of time,
+  because cpal answers a stale rate by trying to set the device back, which a
+  headset in its call profile never confirms; and the once-a-second check
+  re-opens system audio whenever the captured device's format changes, with or
+  without an explicit output device, because an open stream does not fail on
+  the switch, it silently delivers the new format. Audio from the moment of the
+  switch until the re-open (about a second) may be garbled or missing. Verified
+  on macOS with AirPods Pro.
 
 ## Settings
 - A sectioned Settings dialog (renamed in substance from the original
