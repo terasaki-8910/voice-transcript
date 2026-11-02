@@ -421,6 +421,10 @@ export const RECORDING_AUTO_STOPPED_EVENT = "recording-auto-stopped";
 // source name: "system audio" or "microphone".
 export const RECORDING_SOURCE_SILENCE_EVENT = "recording-source-silence";
 
+// recording.rs's EVENT_MIC_UNAVAILABLE: microphone capture is missing (true)
+// or has resumed (false), while the recording itself continues.
+export const RECORDING_MIC_UNAVAILABLE_EVENT = "recording-mic-unavailable";
+
 export interface SourceSilenceEvent {
   label: string;
   silent: boolean;

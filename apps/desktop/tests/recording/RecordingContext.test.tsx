@@ -63,6 +63,7 @@ function Harness() {
       <p data-testid="error">{recording.error ?? ""}</p>
       <p data-testid="silent">{(recording.silentSources ?? []).join(",")}</p>
       <p data-testid="live-silent">{recording.liveSilentSources.join(",")}</p>
+      <p data-testid="mic-unavailable">{String(recording.micUnavailable)}</p>
       <p data-testid="queue-count">{items.length}</p>
       <p data-testid="queue-origin">{items[0]?.origin ?? ""}</p>
       <button type="button" onClick={() => void recording.start()}>
@@ -243,6 +244,51 @@ describe("RecordingContext", () => {
       eventHandlers.get("recording-source-silence")?.({ payload: { label: "system audio", silent: false } });
     });
     expect(screen.getByTestId("live-silent").textContent).toBe("");
+  });
+
+  it("tracks microphone availability events while recording", async () => {
+    renderHarness({ startRecordingFn: vi.fn(async () => {}), stopRecordingFn: vi.fn(async () => finished()) });
+    await waitFor(() => expect(eventHandlers.has("recording-mic-unavailable")).toBe(true));
+    fireEvent.click(screen.getByText("start"));
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("recording"));
+
+    await act(async () => {
+      eventHandlers.get("recording-mic-unavailable")?.({ payload: true });
+    });
+    expect(screen.getByTestId("mic-unavailable").textContent).toBe("true");
+
+    await act(async () => {
+      eventHandlers.get("recording-mic-unavailable")?.({ payload: false });
+    });
+    expect(screen.getByTestId("mic-unavailable").textContent).toBe("false");
+  });
+
+  it("keeps a microphone event emitted before start resolves, and resets on stop and the next start", async () => {
+    let finishStart!: () => void;
+    const startRecordingFn = vi.fn(() => new Promise<void>((resolve) => { finishStart = resolve; }));
+    renderHarness({ startRecordingFn, stopRecordingFn: vi.fn(async () => finished()) });
+    await waitFor(() => expect(eventHandlers.has("recording-mic-unavailable")).toBe(true));
+
+    fireEvent.click(screen.getByText("start"));
+    expect(screen.getByTestId("status").textContent).toBe("idle");
+    await act(async () => {
+      eventHandlers.get("recording-mic-unavailable")?.({ payload: true });
+    });
+    expect(screen.getByTestId("mic-unavailable").textContent).toBe("true");
+    await act(async () => finishStart());
+    expect(screen.getByTestId("status").textContent).toBe("recording");
+    expect(screen.getByTestId("mic-unavailable").textContent).toBe("true");
+
+    fireEvent.click(screen.getByText("stop"));
+    await waitFor(() => expect(screen.getByTestId("status").textContent).toBe("idle"));
+    expect(screen.getByTestId("mic-unavailable").textContent).toBe("false");
+
+    await act(async () => {
+      eventHandlers.get("recording-mic-unavailable")?.({ payload: true });
+    });
+    fireEvent.click(screen.getByText("start"));
+    expect(screen.getByTestId("mic-unavailable").textContent).toBe("false");
+    await act(async () => finishStart());
   });
 
   it("does not subscribe to the silence-timeout event while idle", () => {

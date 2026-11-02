@@ -275,8 +275,7 @@ history of past runs.
   re-opens system audio on the new device (closing the old stream first, for the
   one-stream limit above). Separately, system audio that stays below the audible level
   for 10 seconds while recording is shown in the recording bar, and cleared once
-  it is audible again. Microphones are not watched, because room tone sits near
-  the threshold. Not verified on Windows hardware yet.
+  it is audible again. Not verified on Windows hardware yet.
 - **Bluetooth headsets switching to their call profile (added 2026-10-22, user-
   reported: recording a Zoom meeting failed with "timeout waiting for sample rate
   update for device").** A Bluetooth headset such as AirPods drops its output
@@ -291,6 +290,27 @@ history of past runs.
   the switch, it silently delivers the new format. Audio from the moment of the
   switch until the re-open (about a second) may be garbled or missing. Verified
   on macOS with AirPods Pro.
+- **The microphone follows its device too (added 2026-11-02, user-reported:
+  closing a MacBook's lid left the microphone dead for the rest of the
+  recording).** Every Apple-silicon or T2 Mac laptop [disconnects its built-in
+  microphone in hardware while the lid is closed](https://support.apple.com/guide/security/hardware-microphone-disconnect-secbbd20b00b/web),
+  and on battery the Mac also sleeps, so nothing can be captured from that
+  microphone while the lid is shut; the app makes sure capture comes back
+  afterward. The once-a-second check now covers the microphone as well and
+  reopens it when the stream reports an error, when no frames have arrived for 3
+  seconds (a stream can stop without reporting anything), or when the device or
+  its format changes, which is what makes "System default" follow the OS default
+  and returns a chosen microphone once it resolves again. The new stream opens
+  before the old one closes, so a failed attempt changes nothing and the next
+  check retries. While no microphone can be opened the recording keeps going,
+  with silence from that source, and the recording bar says the microphone is
+  missing until it is back. "No frames" counts only for the microphone: WASAPI
+  loopback delivers nothing while nothing is playing, which is not a failure.
+  Starting with "both" when no microphone is available records system audio
+  alone and attaches the microphone later; microphone-only still refuses to
+  start. A microphone delivering digital silence (below -80 dBFS, which room tone
+  stays above) for 30 seconds is also shown in the recording bar, which catches a
+  silent virtual input such as ZoomAudioDevice becoming the default.
 
 ## Settings
 - A sectioned Settings dialog (renamed in substance from the original

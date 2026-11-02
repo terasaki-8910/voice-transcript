@@ -50,6 +50,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -81,13 +82,19 @@ const AUDIBLE_LEVEL: f32 = 0.003_162;
 /// once it is audible. Mirrored in lib/tauri.ts as RECORDING_SOURCE_SILENCE_EVENT.
 pub const EVENT_SOURCE_SILENCE: &str = "recording-source-silence";
 
+/// Sent when the microphone disappears and when capture resumes.
+/// Mirrored in lib/tauri.ts as RECORDING_MIC_UNAVAILABLE_EVENT.
+pub const EVENT_MIC_UNAVAILABLE: &str = "recording-mic-unavailable";
+
 const SYSTEM_LABEL: &str = "system audio";
 
-/// How often the mixer checks for output device or capture format changes.
-const SYSTEM_SOURCE_POLL: Duration = Duration::from_secs(1);
+/// How often the mixer checks capture devices and formats.
+const SOURCE_POLL: Duration = Duration::from_secs(1);
+const MIC_STALL_AFTER: Duration = Duration::from_secs(3);
 
 /// Silence on system audio this long, mid-recording, is worth telling the user about.
 const SOURCE_SILENCE_WARN_AFTER: Duration = Duration::from_secs(10);
+const MIC_SILENCE_WARN_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Serialize)]
 struct SourceSilenceEvent {
@@ -95,30 +102,36 @@ struct SourceSilenceEvent {
     silent: bool,
 }
 
-/// Notices when system audio has gone quiet mid-recording (nothing is playing
-/// on the captured device) and when it comes back.
+/// Notices when a source has gone quiet mid-recording and when it comes back.
 struct SourceSilence {
     silent: bool,
     last_audible: Instant,
+    threshold: f32,
+    warn_after: Duration,
 }
 
 impl SourceSilence {
-    fn new(started: Instant) -> Self {
-        Self { silent: false, last_audible: started }
+    fn new(started: Instant, threshold: f32, warn_after: Duration) -> Self {
+        Self { silent: false, last_audible: started, threshold, warn_after }
     }
 
     /// Some(true) once when the source goes silent, Some(false) once when it is
     /// audible again, None otherwise.
     fn observe(&mut self, peak: f32, now: Instant) -> Option<bool> {
-        if peak >= AUDIBLE_LEVEL {
+        if peak >= self.threshold {
             self.last_audible = now;
             return std::mem::replace(&mut self.silent, false).then_some(false);
         }
-        if !self.silent && now.duration_since(self.last_audible) >= SOURCE_SILENCE_WARN_AFTER {
+        if !self.silent && now.duration_since(self.last_audible) >= self.warn_after {
             self.silent = true;
             return Some(true);
         }
         None
+    }
+
+    fn clear(&mut self, now: Instant) -> bool {
+        self.last_audible = now;
+        std::mem::replace(&mut self.silent, false)
     }
 }
 
@@ -265,7 +278,9 @@ fn resolve_device(host: &Host, device_id: Option<&str>) -> Result<Device, String
         // install with a stale localStorage value) -- fall back to the
         // system default input device rather than failing the recording.
     }
-    host.default_input_device().ok_or_else(|| "No input (microphone) device available.".to_string())
+    host.default_input_device()
+        .filter(|device| device.id().is_ok())
+        .ok_or_else(|| "No input (microphone) device available.".to_string())
 }
 
 fn resolve_output_device(host: &Host, device_id: Option<&str>) -> Result<Device, String> {
@@ -277,7 +292,9 @@ fn resolve_output_device(host: &Host, device_id: Option<&str>) -> Result<Device,
         }
         // Same stale-id fallback as resolve_device above.
     }
-    host.default_output_device().ok_or_else(|| "No system audio (output) device available.".to_string())
+    host.default_output_device()
+        .filter(|device| device.id().is_ok())
+        .ok_or_else(|| "No system audio (output) device available.".to_string())
 }
 
 struct ResolvedDevice {
@@ -418,23 +435,28 @@ fn build_capture_stream<T>(
     device: &Device,
     config: &cpal::StreamConfig,
     label: &'static str,
-) -> Result<(cpal::Stream, SharedBuffer), String>
+) -> Result<(cpal::Stream, SharedBuffer, Arc<AtomicBool>), String>
 where
     T: SizedSample + Send + 'static,
     f32: FromSample<T>,
 {
     let buffer: SharedBuffer = Arc::new(Mutex::new(Vec::new()));
     let buffer_cb = buffer.clone();
+    let failed = Arc::new(AtomicBool::new(false));
+    let failed_cb = failed.clone();
     let channels = config.channels as usize;
     let stream = device
         .build_input_stream(
             config,
             move |data: &[T], _| push_mono(data, channels, &buffer_cb),
-            move |err| eprintln!("[recording] {label} stream error: {err}"),
+            move |err| {
+                failed_cb.store(true, Ordering::Relaxed);
+                eprintln!("[recording] {label} stream error: {err}");
+            },
             None,
         )
         .map_err(|e| format!("failed to open the {label} stream: {e}"))?;
-    Ok((stream, buffer))
+    Ok((stream, buffer, failed))
 }
 
 /// Pulls one source's captured audio up to the mixer's rate, tracking the
@@ -514,9 +536,10 @@ struct Source {
     /// The format callbacks and the resampler expect until the stream is reopened.
     config: cpal::SupportedStreamConfig,
     buffer: SharedBuffer,
+    failed: Arc<AtomicBool>,
+    last_frames: Instant,
     resampler: Resampler,
-    /// System audio only: a microphone's room tone sits near the threshold and
-    /// would warn constantly.
+    /// Each source uses its own threshold and warning delay.
     watch: Option<SourceSilence>,
     // Held only so the stream outlives the mixer loop; cpal stops capture on
     // drop. Never read.
@@ -529,6 +552,9 @@ impl Source {
             Ok(mut guard) => std::mem::take(&mut *guard),
             Err(_) => Vec::new(),
         };
+        if !captured.is_empty() {
+            self.last_frames = Instant::now();
+        }
         self.resampler.accept(captured);
         self.resampler.mix_into(out);
     }
@@ -636,7 +662,7 @@ fn open_source(
 ) -> Result<Source, String> {
     let sample_format = config.sample_format();
     let stream_config: cpal::StreamConfig = config.clone().into();
-    let (stream, buffer) = match sample_format {
+    let (stream, buffer, failed) = match sample_format {
         cpal::SampleFormat::I8 => build_capture_stream::<i8>(device, &stream_config, label),
         cpal::SampleFormat::I16 => build_capture_stream::<i16>(device, &stream_config, label),
         cpal::SampleFormat::I32 => build_capture_stream::<i32>(device, &stream_config, label),
@@ -647,19 +673,29 @@ fn open_source(
         label,
         device_id: device.id().ok().map(|id| id.to_string()),
         buffer,
+        failed,
+        last_frames: Instant::now(),
         resampler: Resampler::new(config.sample_rate(), target_rate),
         config,
-        watch: (label == SYSTEM_LABEL).then(|| SourceSilence::new(Instant::now())),
+        watch: Some(if label == SYSTEM_LABEL {
+            SourceSilence::new(Instant::now(), AUDIBLE_LEVEL, SOURCE_SILENCE_WARN_AFTER)
+        } else {
+            SourceSilence::new(Instant::now(), SILENCE_PEAK, MIC_SILENCE_WARN_AFTER)
+        }),
         _stream: stream,
     })
 }
 
-fn system_source_matches(
+fn source_matches(
     open: Option<(Option<&str>, &cpal::SupportedStreamConfig)>,
     device_id: Option<&str>,
     config: &cpal::SupportedStreamConfig,
 ) -> bool {
     open.is_some_and(|(open_id, open_config)| open_id == device_id && open_config == config)
+}
+
+fn source_needs_reopen(failed: bool, since_last_frames: Duration, is_microphone: bool, matches: bool) -> bool {
+    failed || !matches || (is_microphone && since_last_frames >= MIC_STALL_AFTER)
 }
 
 fn release_system_source(sources: &mut Vec<Source>, peaks: &mut PeakLog) {
@@ -671,6 +707,52 @@ fn release_system_source(sources: &mut Vec<Source>, peaks: &mut PeakLog) {
         peaks.record(old.label, old.resampler.peak);
         drop(old);
     }
+}
+
+/// Opens a replacement before releasing the old microphone, so a failed
+/// attempt leaves the current capture in place for the next poll.
+fn refresh_microphone(
+    host: &Host,
+    mic_device_id: Option<&str>,
+    target_rate: u32,
+    sources: &mut Vec<Source>,
+    peaks: &mut PeakLog,
+) -> Result<bool, String> {
+    let current = sources.iter().find(|s| s.label == "microphone");
+    let healthy = current.is_some_and(|s| {
+        !s.failed.load(Ordering::Relaxed) && s.last_frames.elapsed() < MIC_STALL_AFTER
+    });
+    let resolved = resolve_device(host, mic_device_id)
+        .and_then(|device| capture_config(&device, "microphone").map(|config| (device, config)));
+    let (device, config) = match resolved {
+        Ok(resolved) => resolved,
+        Err(err) if healthy => {
+            eprintln!("[recording] could not resolve microphone: {err}");
+            return Ok(false);
+        }
+        Err(err) => return Err(err),
+    };
+    let device_id = device.id().ok().map(|id| id.to_string());
+    let matches = source_matches(
+        current.map(|s| (s.device_id.as_deref(), &s.config)),
+        device_id.as_deref(),
+        &config,
+    );
+    if current.is_some_and(|s| !source_needs_reopen(
+        s.failed.load(Ordering::Relaxed), s.last_frames.elapsed(), true, matches,
+    )) {
+        return Ok(false);
+    }
+    let next = open_source(&device, config, "microphone", target_rate)?;
+    next._stream
+        .play()
+        .map_err(|e| format!("failed to start the microphone stream: {e}"))?;
+    if let Some(index) = sources.iter().position(|s| s.label == "microphone") {
+        let old = sources.remove(index);
+        peaks.record(old.label, old.resampler.peak);
+    }
+    sources.push(next);
+    Ok(true)
 }
 
 /// Re-opens system audio when its device or format changes, including an
@@ -686,9 +768,15 @@ fn refresh_system_source(
     let device = resolve_output_device(host, output_device_id)?;
     let device_id = device.id().ok().map(|id| id.to_string());
     let config = capture_config(&device, SYSTEM_LABEL)?;
-    let open = sources.iter().find(|s| s.label == SYSTEM_LABEL)
-        .map(|s| (s.device_id.as_deref(), &s.config));
-    if system_source_matches(open, device_id.as_deref(), &config) {
+    let current = sources.iter().find(|s| s.label == SYSTEM_LABEL);
+    let matches = source_matches(
+        current.map(|s| (s.device_id.as_deref(), &s.config)),
+        device_id.as_deref(),
+        &config,
+    );
+    if current.is_some_and(|s| !source_needs_reopen(
+        s.failed.load(Ordering::Relaxed), s.last_frames.elapsed(), false, matches,
+    )) {
         return Ok(false);
     }
     release_system_source(sources, peaks);
@@ -706,6 +794,21 @@ fn announce_audible(app: &tauri::AppHandle) {
     for label in [SYSTEM_LABEL, "microphone"] {
         let _ = app.emit(EVENT_SOURCE_SILENCE, SourceSilenceEvent { label, silent: false });
     }
+}
+
+fn set_mic_unavailable(app: &tauri::AppHandle, unavailable: &mut bool, next: bool, sources: &mut [Source]) {
+    if *unavailable == next {
+        return;
+    }
+    *unavailable = next;
+    if next {
+        if let Some(watch) = sources.iter_mut().find(|s| s.label == "microphone").and_then(|s| s.watch.as_mut()) {
+            if watch.clear(Instant::now()) {
+                let _ = app.emit(EVENT_SOURCE_SILENCE, SourceSilenceEvent { label: "microphone", silent: false });
+            }
+        }
+    }
+    let _ = app.emit(EVENT_MIC_UNAVAILABLE, next);
 }
 
 /// Starts capturing the chosen source(s). Setup (device/format resolution,
@@ -749,10 +852,44 @@ pub fn start_recording(
 
     let join_handle = std::thread::spawn(move || -> Result<RecordingOutcome, String> {
         let host = cpal::default_host();
-        type Setup = (Vec<Source>, WavWriter<BufWriter<File>>, u32);
+        type Setup = (Vec<Source>, WavWriter<BufWriter<File>>, u32, bool);
         let setup = (|| -> Result<Setup, String> {
-            let resolved = resolve_sources(&host, source, device_id.as_deref(), output_device_id.as_deref())?;
-            let (sources, target_rate) = open_sources(resolved, None)?;
+            let (sources, target_rate, mic_unavailable) = if source == AudioSource::Both {
+                // Start the microphone first: opening a Bluetooth mic can
+                // change the output format before system audio is opened.
+                let microphone = (|| -> Result<Source, String> {
+                    let device = resolve_device(&host, device_id.as_deref())?;
+                    let config = capture_config(&device, "microphone")?;
+                    let rate = config.sample_rate();
+                    let mic = open_source(&device, config, "microphone", rate)?;
+                    mic._stream.play().map_err(|e| format!("failed to start the microphone stream: {e}"))?;
+                    Ok(mic)
+                })();
+                let mut sources = Vec::new();
+                let mic_unavailable = match microphone {
+                    Ok(mic) => {
+                        sources.push(mic);
+                        false
+                    }
+                    Err(err) => {
+                        eprintln!("[recording] could not start microphone: {err}");
+                        true
+                    }
+                };
+                let system = resolve_output_device(&host, output_device_id.as_deref())?;
+                let (mut system_sources, rate) = open_sources(
+                    vec![ResolvedDevice { device: system, label: SYSTEM_LABEL }],
+                    sources.first().map(|mic| mic.config.sample_rate()),
+                )?;
+                start_sources(&system_sources)?;
+                sources.append(&mut system_sources);
+                (sources, rate, mic_unavailable)
+            } else {
+                let resolved = resolve_sources(&host, source, device_id.as_deref(), output_device_id.as_deref())?;
+                let (sources, rate) = open_sources(resolved, None)?;
+                start_sources(&sources)?;
+                (sources, rate, false)
+            };
 
             let spec = WavSpec {
                 channels: 1,
@@ -761,11 +898,14 @@ pub fn start_recording(
                 sample_format: HoundSampleFormat::Int,
             };
             let writer = WavWriter::create(&path, spec).map_err(|e| format!("failed to create WAV file: {e}"))?;
-            Ok((sources, writer, target_rate))
+            Ok((sources, writer, target_rate, mic_unavailable))
         })();
 
-        let (mut sources, mut writer, target_rate) = match setup {
+        let (mut sources, mut writer, target_rate, mut mic_unavailable) = match setup {
             Ok(ok) => {
+                if ok.3 {
+                    let _ = level_app.emit(EVENT_MIC_UNAVAILABLE, true);
+                }
                 let _ = ready_tx.send(Ok(()));
                 ok
             }
@@ -774,12 +914,6 @@ pub fn start_recording(
                 return Err(err);
             }
         };
-
-        for src in &sources {
-            src._stream
-                .play()
-                .map_err(|e| format!("failed to start the {} stream: {e}", src.label))?;
-        }
 
         // The output length is driven by the wall clock, not by however many
         // samples the devices happened to deliver: a source that falls
@@ -794,11 +928,13 @@ pub fn start_recording(
         let mut auto_stopped = false;
         let mut silence = SilenceWatch::new(silence_limit, started);
         let mut peaks = PeakLog::default();
-        // Keep the active selection even when a reopen temporarily loses its
-        // system stream. Explicit devices need format checks too.
+        // Keep the active selection even when a reopen temporarily loses a
+        // stream. Explicit devices need format checks too.
+        let mut captures_mic = source.captures_microphone();
+        let mut mic_device_id = device_id;
         let mut captures_system = source.captures_system();
         let mut system_output_device_id = output_device_id;
-        let mut last_system_check = started;
+        let mut last_source_check = started;
         while !stopped {
             match control_rx.recv_timeout(MIX_TICK) {
                 // Stop signalled, or the sender was dropped (app shutting
@@ -807,8 +943,11 @@ pub fn start_recording(
                 Ok(Control::SetSource(change)) => {
                     let result = swap_sources(&host, &change, target_rate, &mut sources, &mut peaks);
                     if result.is_ok() {
+                        captures_mic = change.source.captures_microphone();
+                        mic_device_id = change.device_id;
                         captures_system = change.source.captures_system();
                         system_output_device_id = change.output_device_id;
+                        set_mic_unavailable(&level_app, &mut mic_unavailable, false, &mut sources);
                         announce_audible(&level_app);
                     }
                     let _ = change.reply.send(result);
@@ -816,12 +955,26 @@ pub fn start_recording(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
 
-            if !stopped && captures_system && last_system_check.elapsed() >= SYSTEM_SOURCE_POLL {
-                last_system_check = Instant::now();
-                match refresh_system_source(&host, system_output_device_id.as_deref(), target_rate, &mut sources, &mut peaks) {
-                    Ok(true) => announce_audible(&level_app),
-                    Ok(false) => {}
-                    Err(err) => eprintln!("[recording] could not refresh system audio: {err}"),
+            if !stopped && (captures_mic || captures_system) && last_source_check.elapsed() >= SOURCE_POLL {
+                last_source_check = Instant::now();
+                if captures_mic {
+                    match refresh_microphone(&host, mic_device_id.as_deref(), target_rate, &mut sources, &mut peaks) {
+                        Ok(reopened) => {
+                            if reopened { announce_audible(&level_app); }
+                            set_mic_unavailable(&level_app, &mut mic_unavailable, false, &mut sources);
+                        }
+                        Err(err) => {
+                            eprintln!("[recording] could not refresh microphone: {err}");
+                            set_mic_unavailable(&level_app, &mut mic_unavailable, true, &mut sources);
+                        }
+                    }
+                }
+                if captures_system {
+                    match refresh_system_source(&host, system_output_device_id.as_deref(), target_rate, &mut sources, &mut peaks) {
+                        Ok(true) => announce_audible(&level_app),
+                        Ok(false) => {}
+                        Err(err) => eprintln!("[recording] could not refresh system audio: {err}"),
+                    }
                 }
             }
 
@@ -837,7 +990,7 @@ pub fn start_recording(
             for src in &mut sources {
                 src.mix_into(&mut mix);
                 let peak = src.resampler.tick_peak;
-                if let Some(watch) = src.watch.as_mut() {
+                if let Some(watch) = src.watch.as_mut().filter(|_| src.label != "microphone" || !mic_unavailable) {
                     if let Some(silent) = watch.observe(peak, now) {
                         if !stopped {
                             let _ = level_app.emit(EVENT_SOURCE_SILENCE, SourceSilenceEvent { label: src.label, silent });
@@ -998,26 +1151,40 @@ mod tests {
     #[test]
     fn matching_system_device_and_config_need_no_reopen() {
         let config = capture_format(48_000, 2);
-        assert!(system_source_matches(Some((Some("airpods"), &config)), Some("airpods"), &config));
+        assert!(source_matches(Some((Some("airpods"), &config)), Some("airpods"), &config));
     }
 
     #[test]
     fn a_bluetooth_profile_change_needs_a_reopen() {
         let opened = capture_format(48_000, 2);
         let current = capture_format(24_000, 1);
-        assert!(!system_source_matches(Some((Some("airpods"), &opened)), Some("airpods"), &current));
+        assert!(!source_matches(Some((Some("airpods"), &opened)), Some("airpods"), &current));
     }
 
     #[test]
     fn a_different_system_device_needs_a_reopen() {
         let config = capture_format(48_000, 2);
-        assert!(!system_source_matches(Some((Some("airpods"), &config)), Some("speakers"), &config));
+        assert!(!source_matches(Some((Some("airpods"), &config)), Some("speakers"), &config));
     }
 
     #[test]
     fn a_missing_system_source_needs_a_reopen() {
         let config = capture_format(48_000, 2);
-        assert!(!system_source_matches(None, Some("airpods"), &config));
+        assert!(!source_matches(None, Some("airpods"), &config));
+    }
+
+    #[test]
+    fn source_reopen_decision_covers_errors_changes_and_missing_frames() {
+        let recent = Duration::from_millis(2900);
+        assert!(source_needs_reopen(true, Duration::ZERO, true, true));
+        assert!(source_needs_reopen(true, Duration::ZERO, false, true));
+        assert!(source_needs_reopen(false, Duration::ZERO, true, false));
+        assert!(source_needs_reopen(false, Duration::ZERO, false, false));
+        assert!(!source_needs_reopen(false, recent, true, true));
+        assert!(source_needs_reopen(false, MIC_STALL_AFTER, true, true));
+        assert!(!source_needs_reopen(false, Duration::from_secs(3600), false, true));
+        assert!(!source_needs_reopen(false, Duration::ZERO, true, true));
+        assert!(!source_needs_reopen(false, Duration::ZERO, false, true));
     }
 
     #[test]
@@ -1129,14 +1296,14 @@ mod tests {
         // This machine may or may not have an input device (e.g. a CI
         // runner); either way, resolve_device's behavior with no id must
         // match default_input_device()'s own availability, never panic.
-        let expected_available = host.default_input_device().is_some();
+        let expected_available = host.default_input_device().is_some_and(|device| device.id().is_ok());
         assert_eq!(resolve_device(&host, None).is_ok(), expected_available);
     }
 
     #[test]
     fn resolve_output_device_falls_back_to_default_when_no_id_given() {
         let host = cpal::default_host();
-        let expected_available = host.default_output_device().is_some();
+        let expected_available = host.default_output_device().is_some_and(|device| device.id().is_ok());
         assert_eq!(resolve_output_device(&host, None).is_ok(), expected_available);
     }
 
@@ -1175,7 +1342,7 @@ mod tests {
     #[test]
     fn system_audio_going_quiet_is_reported_once_after_the_warn_window() {
         let t0 = Instant::now();
-        let mut watch = SourceSilence::new(t0);
+        let mut watch = SourceSilence::new(t0, AUDIBLE_LEVEL, SOURCE_SILENCE_WARN_AFTER);
         assert_eq!(watch.observe(0.0, t0 + Duration::from_secs(9)), None);
         assert_eq!(watch.observe(0.0, t0 + Duration::from_secs(10)), Some(true));
         assert_eq!(watch.observe(0.0, t0 + Duration::from_secs(11)), None);
@@ -1184,10 +1351,47 @@ mod tests {
     #[test]
     fn audible_again_clears_the_warning_once() {
         let t0 = Instant::now();
-        let mut watch = SourceSilence::new(t0);
+        let mut watch = SourceSilence::new(t0, AUDIBLE_LEVEL, SOURCE_SILENCE_WARN_AFTER);
         watch.observe(0.0, t0 + Duration::from_secs(10));
         assert_eq!(watch.observe(0.5, t0 + Duration::from_secs(12)), Some(false));
         assert_eq!(watch.observe(0.5, t0 + Duration::from_secs(13)), None);
+    }
+
+    // Needs a real microphone, so it only runs on request:
+    // cargo test mic_refresh_settles -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn mic_refresh_settles_on_real_hardware() {
+        let host = cpal::default_host();
+        let mut sources = Vec::new();
+        let mut peaks = PeakLog::default();
+        assert_eq!(refresh_microphone(&host, None, 48_000, &mut sources, &mut peaks), Ok(true));
+        let mut mix = vec![0.0f32; 4_800];
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_secs(1));
+            sources[0].mix_into(&mut mix);
+            assert_eq!(refresh_microphone(&host, None, 48_000, &mut sources, &mut peaks), Ok(false));
+        }
+    }
+
+    #[test]
+    fn microphone_room_tone_does_not_warn() {
+        let t0 = Instant::now();
+        let mut watch = SourceSilence::new(t0, SILENCE_PEAK, MIC_SILENCE_WARN_AFTER);
+        let room_tone = 10.0f32.powf(-70.0 / 20.0);
+        assert_eq!(watch.observe(room_tone, t0 + Duration::from_secs(29)), None);
+        assert_eq!(watch.observe(room_tone, t0 + Duration::from_secs(60)), None);
+    }
+
+    #[test]
+    fn microphone_digital_silence_warns_at_30_seconds_and_sound_clears_once() {
+        let t0 = Instant::now();
+        let mut watch = SourceSilence::new(t0, SILENCE_PEAK, MIC_SILENCE_WARN_AFTER);
+        assert_eq!(watch.observe(0.0, t0 + Duration::from_secs(29)), None);
+        assert_eq!(watch.observe(0.0, t0 + Duration::from_secs(30)), Some(true));
+        assert_eq!(watch.observe(0.0, t0 + Duration::from_secs(31)), None);
+        assert_eq!(watch.observe(0.1, t0 + Duration::from_secs(32)), Some(false));
+        assert_eq!(watch.observe(0.1, t0 + Duration::from_secs(33)), None);
     }
 
     #[test]

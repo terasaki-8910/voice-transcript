@@ -309,6 +309,18 @@ integration acceptance.
   (`recording.rs`'s `SourceSilence` and `tick_peak` tests, and
   `RecordingContext.test.tsx`'s live-silence case). Device switching on real
   Windows hardware is manual.
+- **J16** — While recording, a microphone whose stream errors, delivers no frames
+  for 3 seconds, or whose device or format changes is reopened without ending
+  the recording; system audio is never reopened for absent frames. While no
+  microphone can be opened the recording continues and the recording bar shows
+  it, clearing once the microphone is back; starting "both" with no microphone
+  records system audio alone; digital silence from the microphone for 30 seconds
+  is shown, room tone is not (`recording.rs`'s `source_needs_reopen` and
+  `SourceSilence` tests, `RecordingContext.test.tsx`, `QueueView.test.tsx`).
+  Reopen stability on a real microphone: `cargo test mic_refresh_settles --
+  --ignored`. Lid close is manual: record, close the lid for 10 seconds, reopen,
+  and confirm the level meter responds within about 3 seconds and speech after
+  reopening is in the file.
 
 ## K. Custom dictionary (word replacement)
 - **K1** — `applyDictionary()` replaces every occurrence of a stored word

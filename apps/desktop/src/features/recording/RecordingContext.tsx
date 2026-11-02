@@ -23,6 +23,7 @@ import type { ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   RECORDING_AUTO_STOPPED_EVENT,
+  RECORDING_MIC_UNAVAILABLE_EVENT,
   RECORDING_SOURCE_SILENCE_EVENT,
   setRecordingSource,
   startRecording,
@@ -47,10 +48,9 @@ interface RecordingContextValue {
   // separate from `error`: the file is real and already queued, so this is a
   // "check your permissions" note, not a failure.
   silentSources?: string[];
-  // System audio that has gone quiet while this recording is still running
-  // (cleared when it is audible again). Lets the user catch a dropped capture
-  // before the recording ends.
+  // Sources that have gone quiet while this recording is still running.
   liveSilentSources: string[];
+  micUnavailable: boolean;
   start: () => Promise<void>;
   stop: () => Promise<void>;
 }
@@ -104,6 +104,7 @@ export function RecordingProvider({
   const [error, setError] = useState<string>();
   const [silentSources, setSilentSources] = useState<string[]>();
   const [liveSilentSources, setLiveSilentSources] = useState<string[]>([]);
+  const [micUnavailable, setMicUnavailable] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   // What the live capture is actually running on. Only updated once a start or
   // switch succeeds, so a failed switch leaves the next settings change to retry.
@@ -132,6 +133,7 @@ export function RecordingProvider({
     setError(undefined);
     setSilentSources(undefined);
     setLiveSilentSources([]);
+    setMicUnavailable(false);
     try {
       const options: StartRecordingOptions = {
         source: audioSource,
@@ -159,6 +161,7 @@ export function RecordingProvider({
     setStatus("stopping");
     appliedSource.current = undefined;
     setLiveSilentSources([]);
+    setMicUnavailable(false);
     try {
       const result = await stopRecordingFn();
       addFiles([result.path], "recording");
@@ -178,6 +181,10 @@ export function RecordingProvider({
   useEffect(() => {
     stopRef.current = stop;
   });
+
+  useEffect(() => {
+    return subscribe<boolean>(RECORDING_MIC_UNAVAILABLE_EVENT, setMicUnavailable);
+  }, []);
 
   useEffect(() => {
     if (status !== "recording") return;
@@ -206,6 +213,7 @@ export function RecordingProvider({
     error,
     silentSources,
     liveSilentSources,
+    micUnavailable,
     start,
     stop,
   };

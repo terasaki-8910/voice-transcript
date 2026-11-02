@@ -11,7 +11,7 @@
 // exists, just through the new composition. Nav assertions moved from
 // role="tab"/aria-selected to the sidebar's nav buttons + aria-current.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { I18nProvider } from "../../src/i18n/I18nContext";
 import { ThemeProvider } from "../../src/theme/ThemeContext";
 import { DisplayPreferencesProvider } from "../../src/features/preferences/DisplayPreferencesContext";
@@ -37,7 +37,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 // RecordingWaveform.tsx's own listen(RECORDING_LEVEL_EVENT, ...) subscription
 // -- same handler-registry mock convention as useMenuEvents.test.tsx.
-type LevelHandler = (event: { payload: number }) => void;
+type LevelHandler = (event: { payload: unknown }) => void;
 const levelHandlers = new Map<string, LevelHandler>();
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: LevelHandler) => {
@@ -82,6 +82,8 @@ function renderView(
 describe("QueueView", () => {
   afterEach(() => {
     open.mockReset();
+    levelHandlers.clear();
+    vi.restoreAllMocks();
   });
 
   it("renders the sidebar nav and the empty-queue state", () => {
@@ -158,5 +160,46 @@ describe("QueueView", () => {
     await waitFor(() => expect(levelHandlers.has("recording-level")).toBe(false));
 
     getContextSpy.mockRestore();
+  });
+
+  it("shows and hides the microphone unavailable warning in the recording bar", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    renderView(undefined, { startRecordingFn: vi.fn(async () => {}) });
+    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    await waitFor(() => expect(screen.getByText("Recording")).toBeDefined());
+
+    await act(async () => {
+      levelHandlers.get("recording-mic-unavailable")?.({ payload: true });
+    });
+    expect(screen.getByText("Microphone not found. Recording continues and resumes the microphone when it is available.")).toBeDefined();
+
+    await act(async () => {
+      levelHandlers.get("recording-mic-unavailable")?.({ payload: false });
+    });
+    expect(screen.queryByText("Microphone not found. Recording continues and resumes the microphone when it is available.")).toBeNull();
+  });
+
+  it("uses separate input and output silence warnings", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    renderView(undefined, { startRecordingFn: vi.fn(async () => {}) });
+    fireEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    await waitFor(() => expect(levelHandlers.has("recording-source-silence")).toBe(true));
+
+    await act(async () => {
+      levelHandlers.get("recording-source-silence")?.({ payload: { label: "microphone", silent: true } });
+    });
+    expect(screen.getByText("No sound from the microphone -- check the input device.")).toBeDefined();
+    expect(screen.queryByText("No sound from System audio -- check the output device.")).toBeNull();
+
+    await act(async () => {
+      levelHandlers.get("recording-source-silence")?.({ payload: { label: "system audio", silent: true } });
+    });
+    expect(screen.getByText("No sound from System audio -- check the output device.")).toBeDefined();
+
+    await act(async () => {
+      levelHandlers.get("recording-source-silence")?.({ payload: { label: "microphone", silent: false } });
+    });
+    expect(screen.queryByText("No sound from the microphone -- check the input device.")).toBeNull();
+    expect(screen.getByText("No sound from System audio -- check the output device.")).toBeDefined();
   });
 });
