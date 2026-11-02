@@ -38,10 +38,8 @@ export const transcriptions = pgTable("transcriptions", {
 
 // Transcript notes (annotations): a side comment anchored to a character
 // range of one transcription's transcriptText, e.g. flagging "2GOMCP"
-// should have read "TogoMCP" -- the body text itself is never edited (see
-// SPEC.md > Transcript notes for why: offset anchoring only stays valid
-// because transcriptText is immutable after the row is written, so the
-// note's own text is the only thing this table ever updates). Cascade
+// should have read "TogoMCP" -- deleting body text adjusts note anchors
+// in the same transaction. Note text can also be updated independently. Cascade
 // delete: a note about a transcript that no longer exists is never a state
 // worth keeping.
 export const transcriptNotes = pgTable("transcript_notes", {

@@ -29,13 +29,13 @@ import "./queue.css";
 
 export function QueueView() {
   const { t } = useI18n();
-  const { items, addFiles, setNoteCount: setQueueNoteCount } = useQueue();
-  const { items: historyItems, setNoteCount: setHistoryNoteCount } = useHistory();
+  const { items, addFiles, setNoteCount: setQueueNoteCount, setResultText } = useQueue();
+  const { items: historyItems, setNoteCount: setHistoryNoteCount, setTranscriptText } = useHistory();
   const { currentId, close } = useHistoryNav();
   const { isDragging } = useDragDrop(addFiles);
   const { activeTab, queueReaderId, closeQueueReader } = useNav();
-  const queueItem = activeTab === "queue" ? items.find((item) => item.id === queueReaderId && item.result?.text) : undefined;
-  const historyItem = activeTab === "history" ? historyItems.find((item) => item.id === currentId && item.transcriptText) : undefined;
+  const queueItem = activeTab === "queue" ? items.find((item) => item.id === queueReaderId && item.result !== undefined) : undefined;
+  const historyItem = activeTab === "history" ? historyItems.find((item) => item.id === currentId && item.transcriptText !== undefined) : undefined;
   const readerKey = historyItem ? `history-${historyItem.id}` : queueItem ? `queue-${queueItem.id}` : null;
   const listRef = useRef<HTMLElement>(null);
   const scrollTopRef = useRef(0);
@@ -75,7 +75,11 @@ export function QueueView() {
           transcriptionId={historyItem.id}
           initialNoteCount={historyItem.noteCount}
           onClose={close}
-          onNoteCountChange={(count) => setHistoryNoteCount(historyItem.id, count)}
+          onTextChange={(next) => { setTranscriptText(historyItem.id, next); setResultText(historyItem.id, next); }}
+          onNoteCountChange={(count) => {
+            setHistoryNoteCount(historyItem.id, count);
+            for (const item of items) if (item.result?.id === historyItem.id) setQueueNoteCount(item.id, count);
+          }}
         />
       )}
       {queueItem && (
@@ -86,7 +90,11 @@ export function QueueView() {
           transcriptionId={queueItem.result!.id}
           initialNoteCount={queueItem.noteCount ?? 0}
           onClose={closeQueueReader}
-          onNoteCountChange={(count) => setQueueNoteCount(queueItem.id, count)}
+          onTextChange={(next) => { if (queueItem.result?.id !== undefined) { setTranscriptText(queueItem.result.id, next); setResultText(queueItem.result.id, next); } }}
+          onNoteCountChange={(count) => {
+            setQueueNoteCount(queueItem.id, count);
+            if (queueItem.result?.id !== undefined) setHistoryNoteCount(queueItem.result.id, count);
+          }}
         />
       )}
     </>

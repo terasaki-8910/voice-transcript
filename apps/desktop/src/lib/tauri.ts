@@ -1,4 +1,4 @@
-// Typed wrappers over the two commands the Rust shell exposes
+// Typed wrappers over the commands the Rust shell exposes
 // (apps/desktop/src-tauri/src/commands.rs). This is the ONLY file that may
 // call Tauri's invoke() -- it never touches secrets, fs, or the network
 // itself; both underlying commands proxy to the Node sidecar
@@ -20,6 +20,7 @@ import { getVersion } from "@tauri-apps/api/app";
 // that entirely while still importing the real, shared type (not a
 // hand-duplicated copy that could drift).
 import type { OutputFormat, PipelineEvent } from "@voice-transcript/core/types";
+import type { DeletionUndo } from "@voice-transcript/core/transcript-edit";
 
 export function ping(): Promise<string> {
   return invoke("ping");
@@ -346,7 +347,7 @@ export function importDictionaryFile(): Promise<DictionaryImportResult | null> {
 
 // Transcript notes (annotations). A note anchors to a [startOffset,
 // endOffset) character range of one transcription's transcriptText -- the
-// body text itself is never edited, only the note. Mirrors
+// body text can be shortened by a deletion that updates its anchors. Mirrors
 // DictionaryEntryRecord's manual DTO mapping pattern above (createdAt/
 // updatedAt arrive as ISO strings).
 export interface TranscriptNote {
@@ -400,6 +401,27 @@ export async function updateNote(id: number, note: string): Promise<TranscriptNo
 
 export function deleteNote(id: number): Promise<void> {
   return invoke("delete_note", { id });
+}
+
+export interface TranscriptEditResult {
+  transcriptText: string;
+  notes: TranscriptNote[];
+}
+
+export interface TranscriptDeleteResult extends TranscriptEditResult {
+  undo: DeletionUndo;
+}
+
+export async function deleteTranscriptRange(request: {
+  id: number; startOffset: number; endOffset: number; expectedLength: number; head: string; tail: string;
+}): Promise<TranscriptDeleteResult> {
+  const result = await invoke<{ transcriptText: string; notes: NoteDto[]; undo: DeletionUndo }>("delete_transcript_range", { request });
+  return { ...result, notes: result.notes.map(fromNoteDto) };
+}
+
+export async function restoreTranscriptRange(request: { id: number; undo: DeletionUndo }): Promise<TranscriptEditResult> {
+  const result = await invoke<{ transcriptText: string; notes: NoteDto[] }>("restore_transcript_range", { request });
+  return { ...result, notes: result.notes.map(fromNoteDto) };
 }
 
 // Audio recording (SPEC.md > Audio recording). All capture happens in Rust

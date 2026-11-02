@@ -162,7 +162,7 @@ export function HistoryRow({
   };
 
   const handleExport = async () => {
-    if (!item.transcriptText) return;
+    if (item.transcriptText === undefined) return;
     try {
       const path = await pickSavePath(`${displayName}.txt`);
       if (!path) return;
@@ -200,7 +200,7 @@ export function HistoryRow({
   // awaits these itself to decide whether to flash its "copied" checkmark,
   // so a failure has to actually reject, not resolve silently.
   const handleCopy = async () => {
-    if (!item.transcriptText) return;
+    if (item.transcriptText === undefined) return;
     try {
       await copyToClipboard(item.transcriptText);
     } catch (err) {
@@ -210,7 +210,7 @@ export function HistoryRow({
   };
 
   const handleCopyWithNotes = async () => {
-    if (!item.transcriptText) return;
+    if (item.transcriptText === undefined) return;
     try {
       const notes = await listNotes(item.id);
       await copyToClipboard(formatWithNotes(item.transcriptText, notes, t("notesFooterHeading")));
@@ -262,12 +262,12 @@ export function HistoryRow({
         <div className="row-meta">{item.startedAt.toLocaleString()}</div>
         {actionError && <div className="row-meta fail-reason">{actionError}</div>}
       </div>
-      {item.transcriptText && (
+      {item.transcriptText !== undefined && (
         <button type="button" className="row-action btn-link" onClick={handleView}>
           {t("view")}
         </button>
       )}
-      {item.transcriptText && (
+      {item.transcriptText !== undefined && (
         <CopyMenu
           hasNotes={item.noteCount > 0}
           onCopy={handleCopy}
@@ -277,7 +277,7 @@ export function HistoryRow({
           copiedLabel={t("copied")}
         />
       )}
-      {item.transcriptText && (
+      {item.transcriptText !== undefined && (
         <button type="button" className="row-action icon-btn" title={t("export")} aria-label={t("export")} onClick={() => void handleExport()}>
           <FiDownload aria-hidden="true" />
         </button>

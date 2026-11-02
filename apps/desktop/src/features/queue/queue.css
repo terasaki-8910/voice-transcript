@@ -500,3 +500,10 @@
   border: 1px solid var(--color-line);
   border-radius: var(--radius-sm);
 }
+
+.text-context-menu {
+  position: fixed;
+  top: auto;
+  right: auto;
+  margin-top: 0;
+}

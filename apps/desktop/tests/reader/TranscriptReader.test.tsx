@@ -5,17 +5,19 @@ import { I18nProvider } from "../../src/i18n/I18nContext";
 import { DisplayPreferencesProvider } from "../../src/features/preferences/DisplayPreferencesContext";
 import { SelectionProvider, useSelection } from "../../src/features/selection/SelectionContext";
 import { TranscriptReader } from "../../src/features/reader/TranscriptReader";
+import { resetTranscriptEditorForTests } from "../../src/features/notes/useTranscriptEditor";
 import type { AnnotatedTranscriptProps } from "../../src/features/notes/AnnotatedTranscript";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock("../../src/features/recording/RecordingBar", () => ({ RecordingBar: () => null }));
 vi.mock("../../src/features/notes/AnnotatedTranscript", () => ({
-  AnnotatedTranscript: ({ text, notes, onAddNote, className }: AnnotatedTranscriptProps) => (
+  AnnotatedTranscript: ({ text, notes, onAddNote, onDeleteRange, className }: AnnotatedTranscriptProps) => (
     <div className={className}>
       {text}
       {notes.map((n) => <span key={n.id}>{n.note}</span>)}
-      <button type="button" onClick={() => onAddNote(3, 5, "th", "new note")}>add note</button>
+      <button type="button" onClick={() => onAddNote(3, 5, text.slice(3, 5), "new note")}>add note</button>
+      <button type="button" onClick={() => onDeleteRange(3, 5)}>delete text</button>
     </div>
   ),
 }));
@@ -28,6 +30,7 @@ function SelectionProbe() {
 function renderReader(initialNoteCount = 0) {
   const onClose = vi.fn();
   const onNoteCountChange = vi.fn();
+  const onTextChange = vi.fn();
   function Fixture() {
     const [count, setCount] = useState(initialNoteCount);
     return (
@@ -38,7 +41,7 @@ function renderReader(initialNoteCount = 0) {
             <SelectionProbe />
             <TranscriptReader
               title="Meeting" meta="Today" text="Hi there" transcriptionId={10}
-              initialNoteCount={count} onClose={onClose}
+              initialNoteCount={count} onClose={onClose} onTextChange={onTextChange}
               onNoteCountChange={(next) => { onNoteCountChange(next); setCount(next); }}
             />
           </SelectionProvider>
@@ -47,7 +50,7 @@ function renderReader(initialNoteCount = 0) {
     );
   }
   const result = render(<Fixture />);
-  return { ...result, onClose, onNoteCountChange };
+  return { ...result, onClose, onNoteCountChange, onTextChange };
 }
 
 function note(id: number) {
@@ -55,7 +58,7 @@ function note(id: number) {
 }
 
 describe("TranscriptReader", () => {
-  beforeEach(() => invoke.mockReset());
+  beforeEach(() => { invoke.mockReset(); resetTranscriptEditorForTests(); vi.useRealTimers(); });
 
   it("renders text and notes, sets selection, and focuses the scroll container", async () => {
     invoke.mockResolvedValueOnce([note(1)]);
@@ -119,6 +122,41 @@ describe("TranscriptReader", () => {
     fireEvent.click(screen.getByRole("button", { name: "add note" }));
     await waitFor(() => expect(onNoteCountChange).toHaveBeenCalledWith(2));
     expect(invoke.mock.calls.filter(([command]) => command === "list_notes")).toHaveLength(1);
+  });
+
+  it("shows a ten-second undo notice and updates parent text optimistically", () => {
+    invoke.mockResolvedValue({ transcriptText: "Hi ere", notes: [], undo: { start: 3, removedText: "th", resultLength: 6, notes: [], segments: [] } });
+    vi.useFakeTimers();
+    const { onTextChange } = renderReader();
+    fireEvent.click(screen.getByRole("button", { name: "delete text" }));
+    expect(screen.getByRole("status").textContent).toContain("Deleted");
+    expect(onTextChange).toHaveBeenCalledWith("Hi ere");
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.queryByRole("status")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("Cmd+Z undoes outside textareas and leaves textarea editing alone", async () => {
+    invoke.mockResolvedValue({ transcriptText: "Hi ere", notes: [], undo: { start: 3, removedText: "th", resultLength: 6, notes: [], segments: [] } });
+    renderReader();
+    fireEvent.click(screen.getByRole("button", { name: "delete text" }));
+    const textarea = document.createElement("textarea");
+    document.body.append(textarea);
+    fireEvent.keyDown(textarea, { key: "z", metaKey: true });
+    expect(invoke.mock.calls.some(([name]) => name === "restore_transcript_range")).toBe(false);
+    fireEvent.keyDown(screen.getByRole("main", { name: "Meeting" }), { key: "z", metaKey: true });
+    await waitFor(() => expect(invoke.mock.calls.some(([name]) => name === "restore_transcript_range")).toBe(true));
+    expect(screen.queryByRole("status")).toBeNull();
+    textarea.remove();
+  });
+
+  it("adding a note clears the text undo stack", () => {
+    invoke.mockResolvedValue({ transcriptText: "Hi ere", notes: [], undo: { start: 3, removedText: "th", resultLength: 6, notes: [], segments: [] } });
+    renderReader();
+    fireEvent.click(screen.getByRole("button", { name: "delete text" }));
+    fireEvent.click(screen.getByRole("button", { name: "add note" }));
+    fireEvent.keyDown(screen.getByRole("main", { name: "Meeting" }), { key: "z", metaKey: true });
+    expect(invoke.mock.calls.some(([name]) => name === "restore_transcript_range")).toBe(false);
   });
 
   it("one Escape closes a popover that handles Escape itself, not the reader too", () => {

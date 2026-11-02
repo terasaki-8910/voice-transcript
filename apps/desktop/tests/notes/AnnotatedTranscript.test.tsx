@@ -1,5 +1,5 @@
 // Transcript notes (SPEC.md > Transcript notes). Pins AnnotatedTranscript's
-// interactive layer -- drag-select -> "add note" popover -> save/cancel,
+// interactive layer -- select -> context menu -> "add note" -> save/cancel,
 // click a highlighted note -> view/edit/delete/failed, and the "add to
 // dictionary" mini-form -- against plain injected callbacks (the same DI
 // seam HistoryRow/QueueRow use via useTranscriptNotes), so this suite
@@ -34,6 +34,11 @@ function select(startNode: Node, startOffset: number, endNode: Node, endOffset: 
   sel?.addRange(range);
 }
 
+function openAddMenu(container: HTMLElement) {
+  fireEvent.contextMenu(container.querySelector("p")!, { clientX: 20, clientY: 20 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Add note" }));
+}
+
 function makeNote(overrides: Partial<TranscriptNote> = {}): TranscriptNote {
   return {
     id: 1,
@@ -62,6 +67,10 @@ function renderTranscript(props: Partial<React.ComponentProps<typeof AnnotatedTr
         notes={[]}
         noteFailures={new Map()}
         breakAtPeriod={false}
+        canTakeNotes={true}
+        canDelete={false}
+        onCopyText={async () => {}}
+        onDeleteRange={() => {}}
         onAddNote={onAddNote}
         onUpdateNote={onUpdateNote}
         onDeleteNote={onDeleteNote}
@@ -92,9 +101,56 @@ describe("AnnotatedTranscript", () => {
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6); // "2GOMCP"
     fireEvent.mouseUp(document);
+    expect(container.querySelector(".note-popover")).toBeNull();
+    openAddMenu(container);
     expect(screen.getByText('"2GOMCP"')).toBeDefined();
   });
 
+
+  it("right-click with no selection opens nothing", () => {
+    const { container } = renderTranscript();
+    fireEvent.contextMenu(container.querySelector("p")!);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("right-click selection offers copy, add note, and delete", async () => {
+    const onCopyText = vi.fn(async () => {});
+    const onDeleteRange = vi.fn();
+    const { container } = renderTranscript({ onCopyText, onDeleteRange, canDelete: true });
+    const paragraph = container.querySelector("p")!;
+    select(paragraph.firstChild!, 0, paragraph.firstChild!, 6);
+    fireEvent.contextMenu(paragraph, { clientX: 40, clientY: 50 });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Copy" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }));
+    await waitFor(() => expect(onCopyText).toHaveBeenCalledWith("2GOMCP"));
+    select(paragraph.firstChild!, 0, paragraph.firstChild!, 6);
+    fireEvent.contextMenu(paragraph);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(onDeleteRange).toHaveBeenCalledWith(0, 6);
+    expect(window.getSelection()?.isCollapsed).toBe(true);
+    select(paragraph.firstChild!, 0, paragraph.firstChild!, 6);
+    openAddMenu(container);
+    expect(screen.getByText('"2GOMCP"')).toBeDefined();
+    expect(document.activeElement).toBe(screen.getByPlaceholderText(/TogoMCP/));
+  });
+
+  it("disables add note for overlaps and unsaved transcripts, and delete when unavailable", () => {
+    const { container } = renderTranscript({ notes: [makeNote()], canTakeNotes: false, canDelete: false });
+    const paragraph = container.querySelector("p")!;
+    select(paragraph.querySelector("mark")!.firstChild!, 0, paragraph.querySelector("mark")!.firstChild!, 3);
+    fireEvent.contextMenu(paragraph);
+    expect(screen.getByRole("menuitem", { name: "Add note" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("menuitem", { name: "Delete" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("menuitem", { name: "Copy" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("does not open a highlighted note when a drag ends on it", () => {
+    const { container } = renderTranscript({ notes: [makeNote()] });
+    const mark = container.querySelector("mark")!;
+    select(mark.firstChild!, 0, mark.firstChild!, 3);
+    fireEvent.click(mark);
+    expect(container.querySelector(".note-popover")).toBeNull();
+  });
   it("keeps the popover inside the window, flipping above when a selection near the bottom-right leaves no room below", () => {
     const rectSpy = vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue({
       top: window.innerHeight - 68,
@@ -126,7 +182,8 @@ describe("AnnotatedTranscript", () => {
       const { container } = renderTranscript();
       const textNode = container.querySelector("p")!.firstChild!;
       select(textNode, 0, textNode, 6);
-      fireEvent.mouseUp(document);
+      fireEvent.contextMenu(container.querySelector("p")!, { clientX: window.innerWidth - 124, clientY: window.innerHeight - 68 });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Add note" }));
 
       const popover = container.querySelector(".note-popover") as HTMLElement;
       expect(popover.style.top).toBe(`${window.innerHeight - 274}px`); // flipped above, not below
@@ -142,7 +199,7 @@ describe("AnnotatedTranscript", () => {
     const { container, onAddNote } = renderTranscript();
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6);
-    fireEvent.mouseUp(document);
+    openAddMenu(container);
 
     fireEvent.change(screen.getByPlaceholderText(/TogoMCP/), { target: { value: "正しくはTogoMCP" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -157,7 +214,7 @@ describe("AnnotatedTranscript", () => {
     const { container, onAddNote } = renderTranscript();
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6);
-    fireEvent.mouseUp(document);
+    openAddMenu(container);
 
     const textarea = screen.getByPlaceholderText(/TogoMCP/);
     fireEvent.change(textarea, { target: { value: "note" } });
@@ -171,7 +228,7 @@ describe("AnnotatedTranscript", () => {
     const { container, onAddNote } = renderTranscript();
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6);
-    fireEvent.mouseUp(document);
+    openAddMenu(container);
 
     const textarea = screen.getByPlaceholderText(/TogoMCP/);
     fireEvent.change(textarea, { target: { value: "note" } });
@@ -184,7 +241,7 @@ describe("AnnotatedTranscript", () => {
     const { container, onAddNote } = renderTranscript();
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6);
-    fireEvent.mouseUp(document);
+    openAddMenu(container);
 
     const textarea = screen.getByPlaceholderText(/TogoMCP/);
     fireEvent.change(textarea, { target: { value: "note" } });
@@ -201,7 +258,7 @@ describe("AnnotatedTranscript", () => {
     const { container, onAddNote } = renderTranscript();
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6);
-    fireEvent.mouseUp(document);
+    openAddMenu(container);
 
     const textarea = screen.getByPlaceholderText(/TogoMCP/);
     fireEvent.change(textarea, { target: { value: "note" } });
@@ -218,7 +275,7 @@ describe("AnnotatedTranscript", () => {
     const { container } = renderTranscript({ onAddNote });
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6);
-    fireEvent.mouseUp(document);
+    openAddMenu(container);
 
     fireEvent.change(screen.getByPlaceholderText(/TogoMCP/), { target: { value: "note" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -231,7 +288,7 @@ describe("AnnotatedTranscript", () => {
     const { container, onAddNote } = renderTranscript();
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6);
-    fireEvent.mouseUp(document);
+    openAddMenu(container);
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText('"2GOMCP"')).toBeNull();
@@ -242,7 +299,7 @@ describe("AnnotatedTranscript", () => {
     const { container } = renderTranscript();
     const textNode = container.querySelector("p")!.firstChild!;
     select(textNode, 0, textNode, 6);
-    fireEvent.mouseUp(document);
+    openAddMenu(container);
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByText('"2GOMCP"')).toBeNull();

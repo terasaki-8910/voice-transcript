@@ -465,19 +465,45 @@ history of past runs.
   touching the transcript body itself. Available on any row that has a
   saved history entry, in both **Queue** (a just-finished item, before it's
   even been looked at in History) and **History**: select a run of text in
-  the reading view, a small popover opens for the note; a saved
+  the reading view and right-click it, choose Add note, and a small popover
+  opens for the note; a saved
   note renders as a highlighted span, click it to view/edit/delete.
-- **The transcript body is never edited.** This was a deliberate choice
-  between "correct the text in place" and "leave a side comment," made in
-  favor of the latter — a note is a comment ABOUT the transcript, not a
-  correction TO it. (A future "correct in place" mode, if ever wanted, is a
-  separate feature, not an extension of this one.)
+- **A note never edits the transcript body.** A note is a comment ABOUT the
+  transcript, not a correction TO it. This was originally stated as "the body is
+  never edited" at all; deleting text (below, 2026-11-02) replaced that, and is a
+  separate action from notes.
+- **Selecting text does nothing by itself (revised 2026-11-02, user-requested).**
+  A selection used to open the note popover at once, which got in the way of
+  reading and of copying part of a transcript. Right-clicking the selection now
+  opens a menu with Copy, Add note, and Delete. It is the app's own menu rather than
+  a native one, matching its other row menus and testable like them.
+- **Deleting text (added 2026-11-02, user-requested: removing unwanted sentences
+  from minutes).** Delete removes the selected text from the saved transcript, not
+  just from the view. Rewriting `transcriptText` was chosen over keeping the original
+  and hiding ranges: search, copy, export, and the CLI all read that column and need
+  no change, and a deleted sentence really is gone rather than still sitting in the
+  database. Deletion has no confirmation dialog, since editing repeats it; the
+  text changes at once, the write runs in the background, and an Undo notice shows
+  for 10 seconds. Cmd/Ctrl+Z also undoes, until the app quits, including after the
+  reader is closed and reopened. Any note change clears the undo history of that
+  transcript, because undo records assume nothing else changed. A failed write puts the
+  text back and says so. When deleting would leave a doubled space or a space at either
+  end of the text, one adjacent space goes too.
+  Notes follow in the same transaction: ones after the range shift, ones inside it
+  are deleted, ones partly overlapping keep what remains with their quoted text
+  updated. Whisper segments are cut the same way, so they keep matching the text.
+  The write refuses when the stored text no longer has the expected length and
+  selected characters, so stale offsets can never delete the wrong text. Undo
+  sends the sidecar only what changed, since its input is a command-line argument;
+  undoing a very long deletion could exceed the platform's argument limit, which
+  shows as an error and leaves the deletion in place. A transcript with no saved
+  history entry can be copied but not edited or annotated.
 - **Anchoring: a raw character-offset range into `transcriptText`, not a
   timestamp.** Two reasons: Whisper segment data (the only timing this app
   keeps) is sentence/clause-granularity, far coarser than a single
-  misheard word; and `transcriptText` is never edited after it's written
-  (no edit-in-place feature exists), so a plain `[startOffset, endOffset)`
-  pair stays valid indefinitely with no re-anchoring logic needed. Overlapping
+  misheard word; and `transcriptText` only changes through deletion, which
+  re-anchors notes in the same transaction, so a plain `[startOffset, endOffset)`
+  pair is always valid. Overlapping
   notes are rejected — kept simple for v1, editing an existing note covers
   the same-spot case.
 - **Display formatting must not shift the offsets it's measured against.**
@@ -495,7 +521,7 @@ history of past runs.
   more. Because the dictionary only applies at transcribe time, doing this
   does **not** retroactively correct the transcript the note is attached
   to; it only affects transcriptions made afterward. This is the intended
-  behavior (matches "the body is never edited," above), not a limitation
+  behavior (a note never edits the body, above), not a limitation
   to paper over — the GUI says so in the confirmation message rather than
   leaving it to be discovered. (2026-10-07, user-requested; re-confirmed
   that registering must not rewrite the transcript.) The "Correct to" field

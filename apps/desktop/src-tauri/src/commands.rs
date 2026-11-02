@@ -643,6 +643,43 @@ pub async fn update_note(app: tauri::AppHandle, request: UpdateNoteRequest) -> R
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteTranscriptRangeRequest {
+    pub id: i64,
+    pub start_offset: i64,
+    pub end_offset: i64,
+    pub expected_length: i64,
+    pub head: String,
+    pub tail: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreTranscriptRangeRequest {
+    pub id: i64,
+    pub undo: serde_json::Value,
+}
+
+#[tauri::command]
+pub async fn delete_transcript_range(app: tauri::AppHandle, request: DeleteTranscriptRangeRequest) -> Result<serde_json::Value, String> {
+    let arg_json = serde_json::json!({
+        "id": request.id,
+        "startOffset": request.start_offset,
+        "endOffset": request.end_offset,
+        "expectedLength": request.expected_length,
+        "head": request.head,
+        "tail": request.tail,
+    }).to_string();
+    call_sidecar(&app, "delete-transcript-range", &arg_json).await
+}
+
+#[tauri::command]
+pub async fn restore_transcript_range(app: tauri::AppHandle, request: RestoreTranscriptRangeRequest) -> Result<serde_json::Value, String> {
+    let arg_json = serde_json::json!({ "id": request.id, "undo": request.undo }).to_string();
+    call_sidecar(&app, "restore-transcript-range", &arg_json).await
+}
+
+#[derive(Debug, Deserialize)]
 struct DeletedNote {
     #[allow(dead_code)]
     id: i64,
@@ -658,6 +695,18 @@ pub async fn delete_note(app: tauri::AppHandle, id: i64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_edit_requests_decode_camel_case() {
+        let deletion: DeleteTranscriptRangeRequest = serde_json::from_value(serde_json::json!({
+            "id": 3, "startOffset": 1, "endOffset": 4, "expectedLength": 10, "head": "abc", "tail": "abc"
+        })).expect("delete request");
+        assert_eq!(deletion.start_offset, 1);
+        let restore: RestoreTranscriptRangeRequest = serde_json::from_value(serde_json::json!({
+            "id": 3, "undo": { "start": 1, "removedText": "abc", "resultLength": 7, "notes": [], "segments": [] }
+        })).expect("restore request");
+        assert_eq!(restore.undo["removedText"], "abc");
+    }
 
     #[test]
     fn parse_progress_line_reads_a_prefixed_json_object() {

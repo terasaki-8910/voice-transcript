@@ -18,12 +18,15 @@ import { DisplayPreferencesProvider } from "../../src/features/preferences/Displ
 import { VoiceInputSettingsProvider } from "../../src/features/preferences/VoiceInputSettingsContext";
 import { QueueProvider, useQueue } from "../../src/features/queue/QueueContext";
 import { RecordingProvider } from "../../src/features/recording/RecordingContext";
-import { HistoryProvider } from "../../src/features/history/HistoryContext";
+import { HistoryProvider, useHistory } from "../../src/features/history/HistoryContext";
 import { HistoryNavProvider } from "../../src/features/history/HistoryNavContext";
 import { NavProvider } from "../../src/features/nav/NavContext";
 import { SelectionProvider } from "../../src/features/selection/SelectionContext";
 import { AppLayout } from "../../src/features/layout/AppLayout";
 import type { HistoryEntry, RecordingResult, StartRecordingOptions, TranscribeRequest, TranscribeResponse } from "../../src/lib/tauri";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
 const onDragDropEvent = vi.fn(() => Promise.resolve(() => {}));
 vi.mock("@tauri-apps/api/webview", () => ({
@@ -48,7 +51,15 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 function QueueProbe() {
   const { items, remove } = useQueue();
-  return <button type="button" onClick={() => items[0] && remove(items[0].id)}>remove-first</button>;
+  return <>
+    <button type="button" onClick={() => items[0] && remove(items[0].id)}>remove-first</button>
+    <span data-testid="queue-text">{items[0]?.result?.text}</span>
+  </>;
+}
+
+function HistoryProbe() {
+  const { items } = useHistory();
+  return <span data-testid="history-text">{items.find((item) => item.id === 4)?.transcriptText}</span>;
 }
 
 function renderView(
@@ -73,6 +84,7 @@ function renderView(
                       <HistoryProvider listHistoryFn={listHistoryFn}>
                         <AppLayout preferencesOpen={false} onOpenPreferences={() => {}} onOpenSearch={() => {}} />
                         <QueueProbe />
+                        <HistoryProbe />
                       </HistoryProvider>
                     </RecordingProvider>
                   </QueueProvider>
@@ -89,6 +101,7 @@ function renderView(
 describe("QueueView", () => {
   afterEach(() => {
     open.mockReset();
+    invoke.mockReset();
     levelHandlers.clear();
     vi.restoreAllMocks();
   });
@@ -129,6 +142,29 @@ describe("QueueView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
     expect(list.hidden).toBe(false);
     expect(list.scrollTop).toBe(80);
+  });
+
+  it("transcript edits update matching Queue and History entries", async () => {
+    const history: HistoryEntry = {
+      id: 4, sourceFileName: "/audio/a.m4a", startedAt: new Date("2026-11-02T00:00:00Z"),
+      model: "whisper-large-v3-turbo", formats: ["txt"], status: "success", transcriptText: "hello world", noteCount: 0,
+    };
+    invoke.mockResolvedValue({ transcriptText: "world", notes: [], undo: { start: 0, removedText: "hello ", resultLength: 5, notes: [], segments: [] } });
+    open.mockResolvedValue(["/audio/a.m4a"]);
+    renderView(async () => ({ text: "hello world", rendered: "hello world", id: 4 }), {}, async () => [history]);
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "View" })).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    const paragraph = document.querySelector(".reader-text")!;
+    const range = document.createRange();
+    range.setStart(paragraph.firstChild!, 0);
+    range.setEnd(paragraph.firstChild!, 5);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.contextMenu(paragraph);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    expect(screen.getByTestId("queue-text").textContent).toBe("world");
+    expect(screen.getByTestId("history-text").textContent).toBe("world");
   });
 
   it("History View opens the same reader and returns to its mounted list", async () => {
