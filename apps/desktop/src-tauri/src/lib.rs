@@ -122,6 +122,8 @@ pub fn run() {
             commands::add_note,
             commands::delete_transcript_range,
             commands::restore_transcript_range,
+            commands::transcribe_range,
+            commands::restore_transcript_replacement,
             commands::update_note,
             commands::delete_note,
             recording::list_input_devices,

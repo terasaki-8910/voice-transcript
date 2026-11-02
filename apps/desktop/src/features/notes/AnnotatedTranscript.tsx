@@ -14,7 +14,7 @@
 // current `notes` prop, so a background success/failure that lands while
 // a DIFFERENT note is now open just naturally has nothing to clobber.
 import { useEffect, useRef, useState } from "react";
-import { FiCopy, FiMessageSquare, FiTrash2 } from "react-icons/fi";
+import { FiCopy, FiGlobe, FiMessageSquare, FiTrash2 } from "react-icons/fi";
 import type { KeyboardEvent, ReactNode } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n/I18nContext";
@@ -24,6 +24,7 @@ import { useClampedPopoverPosition } from "./useClampedPopoverPosition";
 import { isImeComposing } from "../../lib/ime";
 import type { TranscriptNote } from "../../lib/tauri";
 import type { NoteFailure } from "./useTranscriptNotes";
+import { LANGUAGE_OPTIONS } from "../preferences/VoiceInputSettingsContext";
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -49,6 +50,8 @@ export interface AnnotatedTranscriptProps {
   className?: string;
   canTakeNotes: boolean;
   canDelete: boolean;
+  canRedoRange?: boolean;
+  onRedoRange?: (start: number, end: number, language: string | undefined) => void;
   onCopyText: (text: string) => Promise<void>;
   onDeleteRange: (start: number, end: number) => void;
   onAddNote: (startOffset: number, endOffset: number, quotedText: string, note: string) => void;
@@ -67,6 +70,8 @@ export function AnnotatedTranscript({
   className,
   canTakeNotes,
   canDelete,
+  canRedoRange = false,
+  onRedoRange,
   onCopyText,
   onDeleteRange,
   onAddNote,
@@ -83,6 +88,7 @@ export function AnnotatedTranscript({
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const newTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [context, setContext] = useState<PendingSelection | null>(null);
+  const [contextLanguage, setContextLanguage] = useState(false);
 
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const [draft, setDraft] = useState("");
@@ -112,7 +118,7 @@ export function AnnotatedTranscript({
   useClampedPopoverPosition(contextMenuRef, context?.rect);
 
   useEffect(() => { if (pending) newTextareaRef.current?.focus(); }, [pending]);
-  useEffect(() => { if (context) contextMenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, [context]);
+  useEffect(() => { if (context) contextMenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, [context, contextLanguage]);
   useEffect(() => {
     if (!context) return;
     const close = () => setContext(null);
@@ -136,6 +142,7 @@ export function AnnotatedTranscript({
     const container = containerRef.current;
     const range = container ? getSelectionOffsets(container) : null;
     setContext(null);
+    setContextLanguage(false);
     if (!range) return;
     dismissOpen();
     setContext({ start: range.start, end: range.end, quotedText: text.slice(range.start, range.end),
@@ -243,6 +250,16 @@ export function AnnotatedTranscript({
 
       {context && (
         <div ref={contextMenuRef} className="menu text-context-menu" role="menu" style={{ visibility: "hidden" }} onMouseDown={(event) => event.preventDefault()}>
+          {contextLanguage ? <>
+            <p className="reader-language-heading">{t("redoRangeInLanguage")}</p>
+            {([undefined, ...LANGUAGE_OPTIONS.map((option) => option.code)] as (string | undefined)[]).map((code) =>
+              <button key={code ?? "auto"} type="button" className="menu-item" role="menuitem" onClick={() => {
+                setContext(null);
+                setContextLanguage(false);
+                onRedoRange?.(context.start, context.end, code);
+                window.getSelection()?.removeAllRanges();
+              }}>{code ? t(LANGUAGE_OPTIONS.find((option) => option.code === code)!.labelKey) : t("languageAuto")}</button>)}
+          </> : <>
           <button type="button" className="menu-item" role="menuitem" onClick={() => {
             setContext(null);
             void onCopyText(context.quotedText).catch(() => {});
@@ -255,12 +272,17 @@ export function AnnotatedTranscript({
               setAddError(undefined);
               setDraft("");
             }}><FiMessageSquare aria-hidden="true" />{t("addNote")}</button>
+          <button type="button" className="menu-item" role="menuitem" disabled={!canRedoRange} onClick={() => {
+            setContextLanguage(true);
+            setContext((current) => current && { ...current, rect: new DOMRect(current.rect.x, current.rect.y, 0, 0) });
+          }}><FiGlobe aria-hidden="true" />{t("redoRangeInLanguage")}</button>
           <button type="button" className="menu-item menu-item-danger" role="menuitem" disabled={!canDelete}
             onClick={() => {
               setContext(null);
               onDeleteRange(context.start, context.end);
               window.getSelection()?.removeAllRanges();
             }}><FiTrash2 aria-hidden="true" />{t("deleteSelection")}</button>
+          </>}
         </div>
       )}
 

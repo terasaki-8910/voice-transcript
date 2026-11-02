@@ -172,3 +172,27 @@ describe.skipIf(!ffmpegAvailable)("silence trimming against real ffmpeg", () => 
     await backend.cleanup?.();
   });
 });
+
+describe.skipIf(!ffmpegAvailable)("timed audio extraction", () => {
+  it("pads the selection and removes the normalized cut on cleanup", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "range-test-"));
+    const backend = createFfmpegBackend();
+    try {
+      const src = join(dir, "source.wav");
+      const generated = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i",
+        "sine=frequency=440:duration=3:sample_rate=16000", src]);
+      expect(generated.status).toBe(0);
+      const cut = await backend.extractRange!(src, 1, 2);
+      expect(existsSync(cut)).toBe(true);
+      expect(await backend.probeDuration(cut)).toBeCloseTo(1.4, 1);
+      const atStart = await backend.extractRange!(src, 0, 1);
+      expect(await backend.probeDuration(atStart)).toBeCloseTo(1.2, 1);
+      await backend.cleanup?.();
+      expect(existsSync(cut)).toBe(false);
+      expect(existsSync(atStart)).toBe(false);
+    } finally {
+      await backend.cleanup?.();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

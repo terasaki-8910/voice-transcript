@@ -184,6 +184,18 @@ history of past runs.
   cannot be reached is an error rather than a parked record. Redoing a whole
   transcript in one language translates anything spoken in another, so a mixed session
   needs the range version.
+- **Redoing one passage (added 2026-11-02).** Redoing a whole transcript in one
+  language translates everything spoken in another, so a mixed session such as English
+  practice needs this: select a passage, right-click, and choose "Redo this part
+  in..." and a language. The whole segments the selection touches are cut from the
+  audio, with 0.2 seconds of padding, and only that goes to Groq. Audio cannot be cut
+  more finely than Whisper's segments, so the replaced text can be a little longer than
+  the selection. The result replaces those segments' text, in one transaction that
+  first checks the text has not changed while transcribing; notes in that text are
+  treated as for a deletion. There is no confirmation, since the audio is short and
+  the result can be undone like a deletion: a short clip gives Whisper little context
+  and can come back worse than what it replaced. It needs the audio and the segment
+  times; both whole-transcript and passage redo are disabled when the audio is gone.
 - **Keeping recordings (revised 2026-11-02; the previous setting moved audio to the
   trash right after transcribing, which left nothing to redo from).** Settings > Voice
   input sets how long a recording stays: trash right after transcribing, 1, 7 (default),
@@ -280,7 +292,8 @@ history of past runs.
   sample counts: two devices run on two independent clocks, so a source that
   falls behind contributes silence for that stretch instead of pushing
   everything after it out of sync for the rest of an hour-long session.
-- **Auto-trash after a successful transcription (added 2026-09-30, user-
+- **Auto-trash after a successful transcription (superseded 2026-11-02 by Keeping
+  recordings, below; added 2026-09-30, user-
   reported: recordings' audio otherwise accumulates indefinitely with no
   automatic cleanup).** A Settings > Voice input toggle, on by default,
   moves a *recording's* audio to the OS trash (recoverable, same mechanism

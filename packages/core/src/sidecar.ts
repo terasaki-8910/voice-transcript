@@ -12,11 +12,12 @@
 // transport-level failure (the process itself broke), not a domain error;
 // keeping those distinct gives the Rust side a single, reliable parse path.
 import { createFfmpegBackend } from "./audio.js";
+import { access } from "node:fs/promises";
 import type { AudioBackend } from "./audio.js";
 import { GroqClient } from "./groq.js";
 import type { Transcriber } from "./types.js";
 import { runPipeline } from "./pipeline.js";
-import { PROGRESS_EVENT_PREFIX } from "./config.js";
+import { PROGRESS_EVENT_PREFIX, RANGE_PAD_SEC } from "./config.js";
 import { render } from "./formats.js";
 import { errorMessage } from "./errors.js";
 
@@ -44,9 +45,10 @@ import { applyDictionary } from "./dictionary.js";
 import type { DictionaryEntry } from "./dictionary.js";
 import { listNotes, addNote, updateNote, deleteNote } from "./db/notes.js";
 import type { TranscriptNoteRecord, NewTranscriptNote } from "./db/notes.js";
-import { deleteTranscriptRange, restoreTranscriptRange } from "./db/transcriptEdits.js";
-import type { DeleteTranscriptRangeInput } from "./db/transcriptEdits.js";
-import type { DeletionUndo } from "./transcriptEdit.js";
+import { deleteTranscriptRange, restoreTranscriptRange, replaceTranscriptRange, restoreRangeReplacement } from "./db/transcriptEdits.js";
+import type { DeleteTranscriptRangeInput, ReplaceTranscriptRangeInput } from "./db/transcriptEdits.js";
+import { segmentWindow } from "./transcriptEdit.js";
+import type { DeletionUndo, RangeReplacementUndo } from "./transcriptEdit.js";
 import { ensureSchema, defaultMigrationsFolder } from "./db/migrate.js";
 import type { HistoryRecordInput, HistoryRecord, HistorySearchResult } from "./db/history.js";
 import type { OutputFormat } from "./types.js";
@@ -180,6 +182,8 @@ export interface SidecarDeps {
   deleteNote?: (id: number) => Promise<void>;
   deleteTranscriptRange?: (input: DeleteTranscriptRangeInput) => ReturnType<typeof deleteTranscriptRange>;
   restoreTranscriptRange?: (input: { id: number; undo: DeletionUndo }) => ReturnType<typeof restoreTranscriptRange>;
+  replaceTranscriptRange?: (input: ReplaceTranscriptRangeInput) => ReturnType<typeof replaceTranscriptRange>;
+  restoreRangeReplacement?: (input: { id: number; undo: RangeReplacementUndo }) => ReturnType<typeof restoreRangeReplacement>;
   testConnection?: () => Promise<{ connected: boolean; error?: string }>;
 }
 
@@ -579,6 +583,64 @@ export async function handleRestoreTranscriptRange(
   return restoreTranscriptRange(db, args);
 }
 
+export interface TranscribeRangeArgs extends DeleteTranscriptRangeInput {
+  model: string;
+  language?: string;
+}
+
+// Validate the source before spending audio allowance; the transaction checks it again after transcription.
+export async function handleTranscribeRange(args: TranscribeRangeArgs, deps: SidecarDeps = {}): ReturnType<typeof replaceTranscriptRange> {
+  const env = deps.env ?? process.env;
+  const apiKey = env.GROQ_API_KEY;
+  if (!apiKey) throw new Error("GROQ_API_KEY environment variable is not set.");
+  const injected = deps.getHistory && deps.replaceTranscriptRange;
+  const db = injected ? undefined : createDb();
+  if (!injected && !db) throw new Error("DATABASE_URL not set; cannot replace transcript text.");
+  if (db) await ensureSchema(db, migrationsFolder(env));
+  const row = deps.getHistory ? await deps.getHistory(args.id) : await getHistoryById(db!, args.id);
+  if (!row) throw new Error(`History entry ${args.id} not found.`);
+  if (row.transcriptText === null) throw new Error(`History entry ${args.id} has no transcript text.`);
+  if (row.segments === null) throw new Error(`History entry ${args.id} has no transcript segments.`);
+  if (!row.sourceFileName) throw new Error(`History entry ${args.id} has no source audio file.`);
+  try { await access(row.sourceFileName); } catch { throw new Error(`Source audio file does not exist: ${row.sourceFileName}`); }
+  const text = row.transcriptText;
+  if (text.length !== args.expectedLength) throw new Error("Transcript length changed; reload and try again.");
+  const slice = text.slice(args.startOffset, args.endOffset);
+  if (args.startOffset < 0 || args.endOffset > text.length || args.startOffset >= args.endOffset ||
+      args.head !== slice.slice(0, 64) || args.tail !== slice.slice(-64)) {
+    throw new Error("Transcript selection changed; reload and try again.");
+  }
+  const window = segmentWindow(text, row.segments, args.startOffset, args.endOffset);
+  if (!window) throw new Error("This passage has no timing information.");
+  const audio = deps.audio ?? createFfmpegBackend();
+  if (!audio.extractRange) throw new Error("Audio backend cannot extract a range.");
+  try {
+    const cut = await audio.extractRange(row.sourceFileName, window.timeStart, window.timeEnd);
+    const raw = await runPipeline(cut, { audio, transcriber: (deps.makeTranscriber ?? ((key) => new GroqClient({ apiKey: key })))(apiKey),
+      model: args.model, language: args.language, trimSilence: false });
+    const dictionary = await fetchDictionarySafe(env, deps);
+    const result = applyDictionary(raw, dictionary.entries);
+    const cutStart = Math.max(0, window.timeStart - RANGE_PAD_SEC);
+    const replacementSegments = result.segments.map((segment) => ({ ...segment,
+      start: segment.start + cutStart, end: segment.end + cutStart }));
+    const input = { ...args, textStart: window.textStart, textEnd: window.textEnd,
+      firstSegmentIndex: window.first, replacement: result.text, replacementSegments };
+    return await (deps.replaceTranscriptRange ? deps.replaceTranscriptRange(input) : replaceTranscriptRange(db!, input));
+  } finally {
+    try { await audio.cleanup?.(); } catch { /* Preserve the transcription or write error. */ }
+  }
+}
+
+export async function handleRestoreTranscriptReplacement(
+  args: { id: number; undo: RangeReplacementUndo }, deps: SidecarDeps = {},
+): ReturnType<typeof restoreRangeReplacement> {
+  if (deps.restoreRangeReplacement) return deps.restoreRangeReplacement(args);
+  const db = createDb();
+  if (!db) throw new Error("DATABASE_URL not set; cannot restore transcript text.");
+  await ensureSchema(db, migrationsFolder(process.env));
+  return restoreRangeReplacement(db, args);
+}
+
 // Parses argv[3] as raw JSON text (Rust reads a user-picked file and hands
 // its contents straight through -- see commands.rs's import_dictionary_file)
 // and upserts by word. Accepts both an Amical export and this app's own
@@ -693,6 +755,14 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       case "restore-transcript-range": {
         const args = JSON.parse(argJson ?? "{}") as { id: number; undo: DeletionUndo };
         data = await handleRestoreTranscriptRange(args);
+        break;
+      }
+      case "transcribe-range": {
+        data = await handleTranscribeRange(JSON.parse(argJson ?? "{}") as TranscribeRangeArgs);
+        break;
+      }
+      case "restore-transcript-replacement": {
+        data = await handleRestoreTranscriptReplacement(JSON.parse(argJson ?? "{}") as { id: number; undo: RangeReplacementUndo });
         break;
       }
       case "test-connection":
