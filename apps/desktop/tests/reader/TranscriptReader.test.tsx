@@ -5,11 +5,14 @@ import { I18nProvider } from "../../src/i18n/I18nContext";
 import { DisplayPreferencesProvider } from "../../src/features/preferences/DisplayPreferencesContext";
 import { SelectionProvider, useSelection } from "../../src/features/selection/SelectionContext";
 import { TranscriptReader } from "../../src/features/reader/TranscriptReader";
+import type { TranscriptReaderProps } from "../../src/features/reader/TranscriptReader";
 import { resetTranscriptEditorForTests } from "../../src/features/notes/useTranscriptEditor";
 import type { AnnotatedTranscriptProps } from "../../src/features/notes/AnnotatedTranscript";
 
 const invoke = vi.fn();
+const confirm = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ confirm: (...args: unknown[]) => confirm(...args) }));
 vi.mock("../../src/features/recording/RecordingBar", () => ({ RecordingBar: () => null }));
 vi.mock("../../src/features/notes/AnnotatedTranscript", () => ({
   AnnotatedTranscript: ({ text, notes, onAddNote, onDeleteRange, className }: AnnotatedTranscriptProps) => (
@@ -27,7 +30,7 @@ function SelectionProbe() {
   return <span data-testid="selection">{selection?.fileName}:{selection?.text}:{selection?.format}</span>;
 }
 
-function renderReader(initialNoteCount = 0) {
+function renderReader(initialNoteCount = 0, extra: Partial<TranscriptReaderProps> = {}) {
   const onClose = vi.fn();
   const onNoteCountChange = vi.fn();
   const onTextChange = vi.fn();
@@ -43,6 +46,7 @@ function renderReader(initialNoteCount = 0) {
               title="Meeting" meta="Today" text="Hi there" transcriptionId={10}
               initialNoteCount={count} onClose={onClose} onTextChange={onTextChange}
               onNoteCountChange={(next) => { onNoteCountChange(next); setCount(next); }}
+              {...extra}
             />
           </SelectionProvider>
         </DisplayPreferencesProvider>
@@ -58,7 +62,39 @@ function note(id: number) {
 }
 
 describe("TranscriptReader", () => {
-  beforeEach(() => { invoke.mockReset(); resetTranscriptEditorForTests(); vi.useRealTimers(); });
+  beforeEach(() => { invoke.mockReset(); confirm.mockReset(); resetTranscriptEditorForTests(); vi.useRealTimers(); });
+
+  it("shows requested and detected language and disables the current choice", async () => {
+    invoke.mockImplementation((command: string) => command === "audio_file_exists" ? Promise.resolve(true) : Promise.resolve([]));
+    renderReader(0, { audioPath: "/audio/a.wav", language: "japanese", detectedLanguage: "English" });
+    fireEvent.click(screen.getByRole("button", { name: "Transcribe again in" }));
+    expect(screen.getAllByText("Japanese")).toHaveLength(2);
+    expect(screen.getByRole("menuitem", { name: "Japanese" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("menuitem", { name: "English" })).toHaveProperty("disabled", false);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("audio_file_exists", { path: "/audio/a.wav" }));
+  });
+
+  it("disables choices and explains when the audio is gone", async () => {
+    invoke.mockImplementation((command: string) => command === "audio_file_exists" ? Promise.resolve(false) : Promise.resolve([]));
+    renderReader(0, { audioPath: "/audio/a.wav", detectedLanguage: "English" });
+    fireEvent.click(screen.getByRole("button", { name: "Transcribe again in" }));
+    expect(screen.getByText("English (auto-detected)")).toBeDefined();
+    await waitFor(() => expect(screen.getByText("The audio is no longer available, so this can't be transcribed again.")).toBeDefined());
+    expect(screen.getAllByRole("menuitem").every((item) => (item as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it("cancelled confirmation does nothing and includes the note count", async () => {
+    invoke.mockImplementation((command: string) => command === "audio_file_exists" ? Promise.resolve(true) : Promise.resolve([note(1)]));
+    confirm.mockResolvedValue(false);
+    const onRetranscribe = vi.fn();
+    renderReader(1, { audioPath: "/audio/a.wav", onRetranscribe });
+    await waitFor(() => expect(screen.getByText("note 1")).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "Transcribe again in" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "English" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining("1 notes will be removed."),
+      { title: "Transcribe again", kind: "warning" }));
+    expect(onRetranscribe).not.toHaveBeenCalled();
+  });
 
   it("renders text and notes, sets selection, and focuses the scroll container", async () => {
     invoke.mockResolvedValueOnce([note(1)]);

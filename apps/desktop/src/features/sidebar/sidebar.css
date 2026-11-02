@@ -96,6 +96,45 @@
   flex: 1;
 }
 
+.sidebar-language {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+
+/* The language this next transcription uses, up where it can be seen before
+   recording: left in Settings, a stale "English" sent a Japanese meeting through
+   as a translation (2026-11-02). Same box as .sidebar-search just below. */
+.sidebar-language .select-wrap {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.sidebar-language .select-wrap::after {
+  right: var(--space-2);
+}
+
+.sidebar-language select {
+  appearance: none;
+  width: 100%;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-5) var(--space-1) var(--space-2);
+}
+
+.sidebar-language select:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
 /* Higher specificity than .btn-primary (2 classes vs. 1) so this wins
    regardless of import order -- sidebar text sits a notch larger than the
    old toolbar's, closer to the Amical reference sizing. */
@@ -255,6 +294,7 @@
 .sidebar.is-collapsed .sidebar-topbar > button:not(:first-child),
 .sidebar.is-collapsed .brand,
 .sidebar.is-collapsed .sidebar-primary-row,
+.sidebar.is-collapsed .sidebar-language,
 .sidebar.is-collapsed .sidebar-record-error,
 .sidebar.is-collapsed .sidebar-record-warning,
 .sidebar.is-collapsed .sidebar-search,

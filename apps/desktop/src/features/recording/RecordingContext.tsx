@@ -11,7 +11,7 @@
 // stop, hands the finished file's path to the existing queue (addFiles,
 // tagged "recording" so App.tsx's AppShell can auto-trash it once its
 // transcription succeeds -- see VoiceInputSettingsContext's
-// autoTrashRecordings) -- a finished recording otherwise enters the
+// recordingRetentionDays) -- a finished recording otherwise enters the
 // pipeline exactly like a picked file, no special-casing downstream. The
 // elapsed-time display is a plain client-side timer, not driven by a
 // Rust-pushed event -- recording.rs does now push one small derived

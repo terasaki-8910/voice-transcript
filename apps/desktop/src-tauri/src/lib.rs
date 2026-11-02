@@ -99,6 +99,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::ping,
             commands::transcribe,
+            commands::audio_file_exists,
+            commands::sweep_recordings,
             commands::list_history,
             commands::search_history,
             commands::trash_audio,

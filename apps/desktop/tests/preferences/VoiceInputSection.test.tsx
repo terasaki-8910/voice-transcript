@@ -22,7 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 function SettingsProbe() {
-  const { model, autoDetectLanguage, language, audioSource, micDeviceId, outputDeviceId, autoTrashRecordings, trimSilence } =
+  const { model, autoDetectLanguage, language, audioSource, micDeviceId, outputDeviceId, recordingRetentionDays, trimSilence } =
     useVoiceInputSettings();
   return (
     <div>
@@ -32,7 +32,7 @@ function SettingsProbe() {
       <p data-testid="probe-source">{audioSource}</p>
       <p data-testid="probe-mic">{micDeviceId ?? ""}</p>
       <p data-testid="probe-output">{outputDeviceId ?? ""}</p>
-      <p data-testid="probe-auto-trash">{String(autoTrashRecordings)}</p>
+      <p data-testid="probe-retention">{String(recordingRetentionDays)}</p>
       <p data-testid="probe-trim-silence">{String(trimSilence)}</p>
     </div>
   );
@@ -148,33 +148,39 @@ describe("VoiceInputSection", () => {
   });
 
   // 2026-09-30, user-reported: recordings' audio piled up unbounded.
-  describe("auto-trash recordings", () => {
-    it("defaults to on for a fresh install (nothing stored yet)", async () => {
+  describe("recording retention", () => {
+    it("defaults to seven days for a fresh install (nothing stored yet)", async () => {
       renderSection();
-      await waitFor(() => expect(screen.getByLabelText("Move recordings to the trash after transcription")).toBeDefined());
-      expect(screen.getByLabelText("Move recordings to the trash after transcription")).toHaveProperty("checked", true);
-      expect(screen.getByTestId("probe-auto-trash").textContent).toBe("true");
+      await waitFor(() => expect(screen.getByLabelText("Keep recordings")).toBeDefined());
+      expect(screen.getByLabelText("Keep recordings")).toHaveProperty("value", "7");
+      expect(screen.getByTestId("probe-retention").textContent).toBe("7");
     });
 
-    it("still reads as on for a settings blob saved before this setting existed", async () => {
+    it("migrates an old settings blob without auto-trash to seven days", async () => {
       window.localStorage.setItem(
         "voice-transcript-voice-input-settings",
         JSON.stringify({ model: "whisper-large-v3", audioSource: "microphone" }),
       );
       renderSection();
-      await waitFor(() => expect(screen.getByTestId("probe-auto-trash").textContent).toBe("true"));
+      await waitFor(() => expect(screen.getByTestId("probe-retention").textContent).toBe("7"));
     });
 
-    it("unchecking it updates the context and persists across a remount", async () => {
-      const { unmount } = renderSection();
-      await waitFor(() => expect(screen.getByLabelText("Move recordings to the trash after transcription")).toBeDefined());
+    it("migrates an old disabled auto-trash setting to never", async () => {
+      window.localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ autoTrashRecordings: false }));
+      renderSection();
+      await waitFor(() => expect(screen.getByTestId("probe-retention").textContent).toBe("-1"));
+    });
 
-      fireEvent.click(screen.getByLabelText("Move recordings to the trash after transcription"));
-      await waitFor(() => expect(screen.getByTestId("probe-auto-trash").textContent).toBe("false"));
+    it("changing the select updates the context and persists across a remount", async () => {
+      const { unmount } = renderSection();
+      await waitFor(() => expect(screen.getByLabelText("Keep recordings")).toBeDefined());
+
+      fireEvent.change(screen.getByLabelText("Keep recordings"), { target: { value: "30" } });
+      await waitFor(() => expect(screen.getByTestId("probe-retention").textContent).toBe("30"));
 
       unmount();
       renderSection();
-      await waitFor(() => expect(screen.getByTestId("probe-auto-trash").textContent).toBe("false"));
+      await waitFor(() => expect(screen.getByTestId("probe-retention").textContent).toBe("30"));
     });
   });
 

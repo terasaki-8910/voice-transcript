@@ -24,19 +24,27 @@ import { useHistoryNav } from "../history/HistoryNavContext";
 import { RecordingBar } from "../recording/RecordingBar";
 import { TranscriptReader } from "../reader/TranscriptReader";
 import { basename } from "../../lib/path";
+import { languageLabel } from "../../lib/languageLabel";
 import { useNav } from "../nav/NavContext";
 import "./queue.css";
 
 export function QueueView() {
   const { t } = useI18n();
-  const { items, addFiles, setNoteCount: setQueueNoteCount, setResultText } = useQueue();
+  const { items, addFiles, retranscribe, setNoteCount: setQueueNoteCount, setResultText } = useQueue();
   const { items: historyItems, setNoteCount: setHistoryNoteCount, setTranscriptText } = useHistory();
   const { currentId, close } = useHistoryNav();
   const { isDragging } = useDragDrop(addFiles);
   const { activeTab, queueReaderId, closeQueueReader } = useNav();
   const queueItem = activeTab === "queue" ? items.find((item) => item.id === queueReaderId && item.result !== undefined) : undefined;
   const historyItem = activeTab === "history" ? historyItems.find((item) => item.id === currentId && item.transcriptText !== undefined) : undefined;
-  const readerKey = historyItem ? `history-${historyItem.id}` : queueItem ? `queue-${queueItem.id}` : null;
+  const readerKey = historyItem ? `history-${historyItem.id}-${historyItem.revision ?? 0}` : queueItem ? `queue-${queueItem.id}-${queueItem.revision ?? 0}` : null;
+  const activeReplacement = (id: number) => [...items].reverse().find((item) => item.replaceId === id && item.status !== "done");
+  const retranscribeState = (id: number) => {
+    const item = activeReplacement(id);
+    return item && (item.status === "queued" || item.status === "transcribing" || item.status === "failed")
+      ? { status: item.status, error: item.error, languageLabel: item.languageOverride?.language
+        ? languageLabel(item.languageOverride.language, t) : t("languageAuto") } : undefined;
+  };
   const listRef = useRef<HTMLElement>(null);
   const scrollTopRef = useRef(0);
   const previousReaderKeyRef = useRef<string | null>(null);
@@ -74,6 +82,12 @@ export function QueueView() {
           text={historyItem.transcriptText!}
           transcriptionId={historyItem.id}
           initialNoteCount={historyItem.noteCount}
+          language={historyItem.language}
+          detectedLanguage={historyItem.detectedLanguage}
+          audioPath={historyItem.sourceFileName}
+          retranscribe={retranscribeState(historyItem.id)}
+          onRetranscribe={(language) => retranscribe({ filePath: historyItem.sourceFileName,
+            fileName: historyItem.title ?? basename(historyItem.sourceFileName), replaceId: historyItem.id, language })}
           onClose={close}
           onTextChange={(next) => { setTranscriptText(historyItem.id, next); setResultText(historyItem.id, next); }}
           onNoteCountChange={(count) => {
@@ -89,6 +103,13 @@ export function QueueView() {
           text={queueItem.result!.text}
           transcriptionId={queueItem.result!.id}
           initialNoteCount={queueItem.noteCount ?? 0}
+          language={queueItem.languageUsed}
+          detectedLanguage={queueItem.result!.language}
+          audioPath={queueItem.filePath}
+          retranscribe={queueItem.result?.id === undefined ? undefined : retranscribeState(queueItem.result.id)}
+          onRetranscribe={(language) => { if (queueItem.result?.id !== undefined) retranscribe({
+            filePath: queueItem.filePath, fileName: queueItem.fileName, replaceId: queueItem.result.id, language,
+          }); }}
           onClose={closeQueueReader}
           onTextChange={(next) => { if (queueItem.result?.id !== undefined) { setTranscriptText(queueItem.result.id, next); setResultText(queueItem.result.id, next); } }}
           onNoteCountChange={(count) => {

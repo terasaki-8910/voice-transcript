@@ -148,6 +148,16 @@ integration acceptance.
   fetches notes on click; the note count reported back to the list never reads 0
   before notes have loaded (`TranscriptReader.test.tsx`, `QueueView.test.tsx`,
   `Sidebar.test.tsx`, `QueueRow.test.tsx`, `HistoryView.test.tsx`).
+- **G17** — The sidebar's language control and Settings share one setting. The
+  reading view shows the requested language or the detected one, and redoing in another
+  language confirms first, sends that language and `replaceId` (auto as no language),
+  and replaces text, language, and model on success while keeping title, date, and
+  source and removing notes; a failure changes nothing and writes no row, and no
+  database is an error before any API call. Redo is disabled with a reason when the
+  audio is gone (`TranscriptReader.test.tsx`, `QueueContext.test.tsx`, `App.test.tsx`,
+  `packages/core/tests/sidecar.test.ts`, `historyPersistence.test.ts`). The SQL was checked
+  once on real Postgres inside a rolled-back transaction (2026-11-02). A real Groq redo
+  is manual.
 
 ## H. Transcription history (Postgres)
 - **H1** — Every completed run (CLI or GUI) writes one history record:
@@ -287,16 +297,16 @@ integration acceptance.
   `RecordingWaveform.test.tsx`, and `QueueView.test.tsx`'s subscribe/
   unsubscribe case). No raw audio sample ever leaves the Rust process —
   only one derived float per 50ms tick.
-- **J12** — Once a recording's transcription succeeds, its audio is moved to
-  the OS trash (recoverable) if the auto-trash setting is on — an uploaded
-  file's audio never is, regardless of the setting; a failed transcription's
-  recording never is, regardless of the setting; a recording with no saved
-  history id (no `DATABASE_URL`, or the history write itself failed) is
-  never trashed, since there's nothing to trigger it from
-  (`apps/desktop/tests/App.test.tsx`'s "auto-trash a recording's audio on
-  success" suite). The setting defaults on and persists across restarts,
-  including for a settings file saved before this setting existed
-  (`VoiceInputSection.test.tsx`'s "auto-trash recordings" suite).
+- **J12** — A recording's audio moves to the OS trash (recoverable) once the kept
+  period has passed: at 0, right after a successful transcription, and otherwise by a
+  sweep on launch and after each queue item, which trashes only files in the app's
+  own recordings directory with a successful history row and a newest run older
+  than the limit. An uploaded file never is; a failed transcription's recording, a
+  recording with no history row, and a file still in the queue never are; a redo
+  never trashes at 0 (`apps/desktop/tests/App.test.tsx`,
+  `packages/core/tests/recordingRetention.test.ts`). The setting defaults to 7 days and
+  migrates older settings: off becomes never, anything else 7
+  (`VoiceInputSection.test.tsx`).
 - **J13** — Changing the audio source, microphone, or output device in Settings
   while a recording is active switches the live capture without ending the
   recording or changing the file's sample rate; a source change made while

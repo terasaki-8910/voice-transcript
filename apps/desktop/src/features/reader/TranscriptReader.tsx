@@ -4,9 +4,13 @@
 // shows; the list's rows only need a count, which comes back through
 // onNoteCountChange.
 import { useEffect, useRef, useState } from "react";
-import { FiArrowLeft, FiDownload } from "react-icons/fi";
+import { FiArrowLeft, FiDownload, FiGlobe, FiCheck } from "react-icons/fi";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n/I18nContext";
-import { addDictionaryEntry, copyToClipboard, exportTranscript, listNotes, pickSavePath } from "../../lib/tauri";
+import { addDictionaryEntry, audioFileExists, copyToClipboard, exportTranscript, listNotes, pickSavePath } from "../../lib/tauri";
+import { languageLabel } from "../../lib/languageLabel";
+import { useDismissOnOutsideClick } from "../../lib/useDismiss";
+import { LANGUAGE_OPTIONS } from "../preferences/VoiceInputSettingsContext";
 import { useDisplayPreferences } from "../preferences/DisplayPreferencesContext";
 import { useSelection } from "../selection/SelectionContext";
 import { AnnotatedTranscript } from "../notes/AnnotatedTranscript";
@@ -26,13 +30,18 @@ export interface TranscriptReaderProps {
   onClose: () => void;
   onNoteCountChange: (count: number) => void;
   onTextChange: (text: string) => void;
+  language?: string;
+  detectedLanguage?: string;
+  audioPath?: string;
+  retranscribe?: { status: "queued" | "transcribing" | "failed"; error?: string; languageLabel: string };
+  onRetranscribe?: (language: string | undefined) => void;
 }
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function TranscriptReader({ title, meta, text, transcriptionId, initialNoteCount, onClose, onNoteCountChange, onTextChange }: TranscriptReaderProps) {
+export function TranscriptReader({ title, meta, text, transcriptionId, initialNoteCount, onClose, onNoteCountChange, onTextChange, language, detectedLanguage, audioPath, retranscribe, onRetranscribe }: TranscriptReaderProps) {
   const { t } = useI18n();
   const { breakAtPeriod } = useDisplayPreferences();
   const { setSelection } = useSelection();
@@ -48,6 +57,11 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
     action(...args);
   };
   const [actionError, setActionError] = useState<string>();
+  const [languageOpen, setLanguageOpen] = useState(false);
+  const [audioExists, setAudioExists] = useState<boolean>();
+  const languageAnchorRef = useRef<HTMLDivElement>(null);
+  const languageTriggerRef = useRef<HTMLButtonElement>(null);
+  useDismissOnOutsideClick(languageOpen, () => { setLanguageOpen(false); languageTriggerRef.current?.focus(); }, languageAnchorRef);
   const readerRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
   const onNoteCountChangeRef = useRef(onNoteCountChange);
@@ -150,6 +164,33 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
     }
   };
 
+  const openLanguageMenu = () => {
+    if (languageOpen) { setLanguageOpen(false); return; }
+    setAudioExists(undefined);
+    setLanguageOpen(true);
+    if (audioPath) void audioFileExists(audioPath).then(setAudioExists).catch((err: unknown) => {
+      setActionError(errorMessage(err));
+      setAudioExists(false);
+    });
+  };
+
+  const chooseLanguage = async (next: string | undefined) => {
+    setLanguageOpen(false);
+    const label = next ? languageLabel(next, t) : t("languageAuto");
+    const noteCount = loaded ? notes.length : knownNoteCount;
+    const body = t("retranscribeConfirmBody").replace("{language}", label) +
+      (noteCount > 0 ? `\n\n${t("retranscribeConfirmNotes").replace("{count}", String(noteCount))}` : "");
+    try {
+      if (await confirm(body, { title: t("retranscribeConfirmTitle"), kind: "warning" })) onRetranscribe?.(next);
+    } catch (err) {
+      setActionError(errorMessage(err));
+    }
+  };
+
+  const currentLanguage = language ? languageLabel(language, t) : detectedLanguage
+    ? t("readerLanguageAuto").replace("{language}", languageLabel(detectedLanguage, t)) : t("languageAuto");
+  const running = retranscribe?.status === "queued" || retranscribe?.status === "transcribing";
+
   return (
     <main ref={readerRef} className="reader" aria-label={title} tabIndex={-1}>
       <div className="reader-top">
@@ -161,6 +202,25 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
           <span className="reader-title" title={title}>{title}</span>
           {meta && <span className="reader-meta">{meta}</span>}
           <div className="reader-actions">
+            {audioPath && transcriptionId !== undefined && <div className="menu-anchor" ref={languageAnchorRef}>
+              <button type="button" ref={languageTriggerRef} className="reader-language"
+                aria-haspopup="menu" aria-expanded={languageOpen} aria-label={t("retranscribeHeading")}
+                title={t("retranscribeHeading")} onClick={openLanguageMenu}>
+                <FiGlobe aria-hidden="true" /><span>{currentLanguage}</span>
+              </button>
+              {languageOpen && <div className="menu" role="menu">
+                <p className="reader-language-heading">{t("retranscribeHeading")}</p>
+                {audioExists === false && <p className="reader-language-heading">{t("retranscribeNoAudio")}</p>}
+                {([undefined, ...LANGUAGE_OPTIONS.map((option) => option.code)] as (string | undefined)[]).map((code) => {
+                  const selected = code === undefined ? !language : language !== undefined && languageLabel(language, t) === languageLabel(code, t);
+                  return <button key={code ?? "auto"} type="button" role="menuitem" className="menu-item"
+                    disabled={selected || audioExists === false || running} onClick={() => void chooseLanguage(code)}>
+                    {selected && <FiCheck aria-hidden="true" />}
+                    <span>{code ? languageLabel(code, t) : t("languageAuto")}</span>
+                  </button>;
+                })}
+              </div>}
+            </div>}
             <CopyMenu
               hasNotes={(loaded ? notes.length : knownNoteCount) > 0}
               onCopy={handleCopy}
@@ -175,6 +235,8 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
           </div>
         </div>
         {actionError && <div className="row-meta fail-reason">{actionError}</div>}
+        {running && <div className="row-meta">{t("retranscribeRunning").replace("{language}", retranscribe!.languageLabel)}</div>}
+        {retranscribe?.status === "failed" && <div className="row-meta fail-reason">{t("retranscribeFailed")} {retranscribe.error}</div>}
         {editor.error && <div className="row-meta fail-reason">{t("textEditFailed")} {editor.error}</div>}
       </div>
       <AnnotatedTranscript

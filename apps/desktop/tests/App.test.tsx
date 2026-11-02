@@ -27,11 +27,12 @@ import { VoiceInputSettingsProvider } from "../src/features/preferences/VoiceInp
 import { QueueProvider, useQueue } from "../src/features/queue/QueueContext";
 import { RecordingProvider } from "../src/features/recording/RecordingContext";
 import { HistoryProvider } from "../src/features/history/HistoryContext";
-import { HistoryNavProvider } from "../src/features/history/HistoryNavContext";
+import { HistoryNavProvider, useHistoryNav } from "../src/features/history/HistoryNavContext";
 import { NavProvider } from "../src/features/nav/NavContext";
 import { SelectionProvider } from "../src/features/selection/SelectionContext";
 import { UpdaterProvider } from "../src/features/updater/UpdaterContext";
 import type { HistoryEntry, TranscribeRequest, TranscribeResponse, TrashResult } from "../src/lib/tauri";
+import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: () => Promise.resolve(() => {}) }),
@@ -78,7 +79,8 @@ describe("App", () => {
 // history.refresh(); this pins that wiring with injectable
 // transcribeFn/listHistoryFn, independent of the real Tauri bridge.
 function AddFilesButton() {
-  const { addFiles } = useQueue();
+  const { addFiles, retranscribe } = useQueue();
+  const { view } = useHistoryNav();
   return (
     <>
       <button type="button" onClick={() => addFiles(["/audio/a.m4a"])}>
@@ -87,6 +89,9 @@ function AddFilesButton() {
       <button type="button" onClick={() => addFiles(["/recordings/r.wav"], "recording")}>
         add-recording
       </button>
+      <button type="button" onClick={() => addFiles(["/audio/a.m4a", "/audio/b.m4a"])}>add-two</button>
+      <button type="button" onClick={() => view(1)}>view-one</button>
+      <button type="button" onClick={() => retranscribe({ filePath: "/audio/a.m4a", fileName: "Meeting", replaceId: 1, language: "en" })}>redo-one</button>
     </>
   );
 }
@@ -129,6 +134,48 @@ function AppShellHarness({
 }
 
 describe("AppShell - history refreshes on queue completion", () => {
+  it("remounts the open reader with replacement text and keeps it after refresh", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ recordingRetentionDays: -1 }));
+    let row: HistoryEntry = { id: 1, sourceFileName: "/audio/a.m4a", startedAt: new Date(),
+      model: "old", language: "ja", formats: ["txt"], status: "success", transcriptText: "old text", noteCount: 0 };
+    const listHistoryFn = vi.fn(async () => [row]);
+    render(<AppShellHarness listHistoryFn={listHistoryFn} transcribeFn={async () => {
+      row = { ...row, transcriptText: "new text", language: "en", detectedLanguage: "English", model: "new" };
+      return { text: "new text", rendered: "new text", language: "English", id: 1 };
+    }} />);
+    await waitFor(() => expect(listHistoryFn).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(screen.getByText("view-one"));
+    await waitFor(() => expect(screen.getByRole("main", { name: "a.m4a" }).textContent).toContain("old text"));
+    fireEvent.click(screen.getByText("redo-one"));
+    await waitFor(() => expect(screen.getByRole("main", { name: "a.m4a" }).textContent).toContain("new text"));
+    expect(screen.getByRole("main", { name: "a.m4a" }).textContent).not.toContain("old text");
+    localStorage.clear();
+  });
+  it("sweeps after completion with unfinished queue paths protected", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ recordingRetentionDays: 7 }));
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+    const transcribeFn = vi.fn((request: TranscribeRequest) => request.filePath.endsWith("b.m4a")
+      ? new Promise<TranscribeResponse>(() => {}) : Promise.resolve({ text: "first", rendered: "first", id: 1 }));
+    render(<AppShellHarness transcribeFn={transcribeFn} listHistoryFn={async () => []} />);
+    fireEvent.click(screen.getByText("add-two"));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("sweep_recordings", {
+      retentionDays: 7, protectedPaths: ["/audio/b.m4a"],
+    }));
+    localStorage.clear();
+  });
+
+  it("skips sweeping when retention is zero", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ recordingRetentionDays: 0 }));
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+    render(<AppShellHarness transcribeFn={async () => ({ text: "hi", rendered: "hi", id: 1 })} listHistoryFn={async () => []} />);
+    fireEvent.click(screen.getByText("add"));
+    await waitFor(() => expect(screen.getByText("Done")).toBeDefined());
+    expect(invokeMock.mock.calls.some(([command]) => command === "sweep_recordings")).toBe(false);
+    localStorage.clear();
+  });
   it("calls listHistoryFn again once a queued file finishes transcribing", async () => {
     const listHistoryFn = vi.fn(async () => []);
     render(
@@ -170,6 +217,7 @@ describe("AppShell - auto-trash a recording's audio on success", () => {
   });
 
   it("trashes a finished recording's history id exactly once", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ recordingRetentionDays: 0 }));
     const listHistoryFn = vi.fn(async () => []);
     const trashAudioFn = vi.fn(async (): Promise<TrashResult> => ({ trashed: true }));
     render(
@@ -188,6 +236,7 @@ describe("AppShell - auto-trash a recording's audio on success", () => {
   });
 
   it("never trashes an uploaded file's audio", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ recordingRetentionDays: 0 }));
     const listHistoryFn = vi.fn(async () => []);
     const trashAudioFn = vi.fn(async (): Promise<TrashResult> => ({ trashed: true }));
     render(
@@ -206,6 +255,7 @@ describe("AppShell - auto-trash a recording's audio on success", () => {
   });
 
   it("never trashes a recording whose transcription failed", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ recordingRetentionDays: 0 }));
     const listHistoryFn = vi.fn(async () => []);
     const trashAudioFn = vi.fn(async (): Promise<TrashResult> => ({ trashed: true }));
     render(
@@ -224,6 +274,7 @@ describe("AppShell - auto-trash a recording's audio on success", () => {
   });
 
   it("never trashes a recording with no history id (no DB / write failed)", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ recordingRetentionDays: 0 }));
     const listHistoryFn = vi.fn(async () => []);
     const trashAudioFn = vi.fn(async (): Promise<TrashResult> => ({ trashed: true }));
     render(

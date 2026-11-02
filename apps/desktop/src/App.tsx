@@ -33,6 +33,8 @@ import { useVoiceInputSettings } from "./features/preferences/VoiceInputSettings
 import { useTranscriptTextShortcuts } from "./features/preferences/useTranscriptTextShortcuts";
 import { useI18n } from "./i18n/I18nContext";
 import { setMenuLanguage } from "./lib/tauri";
+import { sweepRecordings } from "./lib/tauri";
+import { clearTranscriptUndo } from "./features/notes/useTranscriptEditor";
 
 // Exported for tests -- lets a test wrap it with injectable QueueProvider/
 // HistoryProvider transcribeFn/listHistoryFn props (App() below hardcodes
@@ -76,34 +78,54 @@ export function AppShell() {
   // "failed" -- keep the file so a failed run can be retried from it) has
   // its audio moved to the OS trash via the existing history.trash(), the
   // same call the manual "Trash audio" button makes. Reading
-  // autoTrashRecordings here (not at record-time) means flipping the
-  // setting only affects transcriptions that finish afterward, not ones
-  // already queued. No ordering hazard with history.refresh() in the same
+  // recordingRetentionDays here (not at record-time) means flipping it to
+  // zero only affects transcriptions that finish afterward; positive values
+  // also sweep older recordings. No ordering hazard with history.refresh() in the same
   // effect -- refresh() only ever writes items/status/error/syncError,
   // trash() only ever writes trashedIds/actionErrors, disjoint state.
   const queue = useQueue();
   const history = useHistory();
-  const { autoTrashRecordings } = useVoiceInputSettings();
+  const { recordingRetentionDays } = useVoiceInputSettings();
   const lastStatusesRef = useRef<Map<string, QueueItemStatus>>(new Map());
+  const initialSweepRef = useRef(false);
   useEffect(() => {
     const lastStatuses = lastStatusesRef.current;
     const nextStatuses = new Map<string, QueueItemStatus>();
     let justCompleted = false;
+    const replacements: typeof queue.items = [];
     const toTrash: number[] = [];
     for (const item of queue.items) {
       nextStatuses.set(item.id, item.status);
       const isTerminal = item.status === "done" || item.status === "failed";
       if (isTerminal && lastStatuses.get(item.id) !== item.status) {
         justCompleted = true;
-        if (autoTrashRecordings && item.status === "done" && item.origin === "recording" && item.result?.id !== undefined) {
+        if (item.status === "done" && item.replaceId !== undefined && item.result) replacements.push(item);
+        if (recordingRetentionDays === 0 && item.replaceId === undefined && item.status === "done" && item.origin === "recording" && item.result?.id !== undefined) {
           toTrash.push(item.result.id);
         }
       }
     }
     lastStatusesRef.current = nextStatuses;
+    for (const item of replacements) {
+      history.applyReplacement(item.replaceId!, {
+        text: item.result!.text,
+        language: item.languageOverride?.language,
+        detectedLanguage: item.result!.language,
+        model: item.modelUsed!,
+      });
+      queue.applyReplacement(item.replaceId!, item.result!.text);
+      clearTranscriptUndo(item.replaceId!);
+    }
     if (justCompleted) history.refresh();
     for (const id of toTrash) void history.trash(id);
-  }, [queue.items, history, autoTrashRecordings]);
+    if (recordingRetentionDays > 0 && ((history.status === "ready" && !initialSweepRef.current) || justCompleted)) {
+      initialSweepRef.current = true;
+      const protectedPaths = queue.items.filter((item) => item.status !== "done").map((item) => item.filePath);
+      void sweepRecordings(recordingRetentionDays, protectedPaths)
+        .then((trashed) => { if (trashed.length > 0) history.refresh(); })
+        .catch((error: unknown) => console.warn("Recording sweep failed:", error));
+    }
+  }, [queue.items, history, recordingRetentionDays]);
 
   // Keeps the native OS menu bar's labels in sync with the in-app language
   // setting (menu.rs's set_menu_language). Lives here, not in I18nContext

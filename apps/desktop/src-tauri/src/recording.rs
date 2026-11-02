@@ -644,7 +644,7 @@ pub struct RecordingOutcome {
     pub silent_sources: Vec<String>,
 }
 
-fn recordings_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn recordings_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_local_data_dir()

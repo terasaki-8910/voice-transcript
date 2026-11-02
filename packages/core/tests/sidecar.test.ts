@@ -11,6 +11,7 @@ import {
   handlePing,
   handleTestConnection,
   handleTranscribe,
+  handleExpiredRecordings,
   handleListHistory,
   handleSearchHistory,
   handleGetHistory,
@@ -126,6 +127,44 @@ describe("testConnection", () => {
 });
 
 describe("transcribe", () => {
+  it("replaces a row without recording another or parking pending history", async () => {
+    const replace = vi.fn(async () => {});
+    const transcriber: Transcriber = { transcribe: vi.fn(async () => ({ ...HELLO, language: "English" })) };
+    const { deps, recordHistory } = makeDeps({ replaceTranscription: replace, makeTranscriber: () => transcriber });
+    const result = await handleTranscribe({ filePath: "input.m4a", model: "m", format: "txt", replaceId: 9, language: "en" }, deps);
+    expect(result).toMatchObject({ id: 9, language: "English" });
+    expect(result.historyPending).toBeUndefined();
+    expect(replace).toHaveBeenCalledWith(9, expect.objectContaining({
+      language: "en", result: expect.objectContaining({ language: "English" }),
+    }));
+    expect(recordHistory).not.toHaveBeenCalled();
+  });
+
+  it("keeps the row untouched and writes no failed row on pipeline or replacement failure", async () => {
+    const replace = vi.fn(async () => { throw new Error("write failed"); });
+    const { deps, recordHistory } = makeDeps({ replaceTranscription: replace });
+    await expect(handleTranscribe({ filePath: "a", model: "m", format: "txt", replaceId: 9 }, deps)).rejects.toThrow("write failed");
+    expect(recordHistory).not.toHaveBeenCalled();
+    const failing: Transcriber = { transcribe: vi.fn(async () => { throw new Error("pipeline failed"); }) };
+    const pipeline = makeDeps({ replaceTranscription: replace, makeTranscriber: () => failing });
+    await expect(handleTranscribe({ filePath: "a", model: "m", format: "txt", replaceId: 9 }, pipeline.deps)).rejects.toThrow("pipeline failed");
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(pipeline.recordHistory).not.toHaveBeenCalled();
+  });
+
+  it("rejects a redo without a database before audio is touched", async () => {
+    vi.stubEnv("DATABASE_URL", undefined);
+    const { deps } = makeDeps();
+    await expect(handleTranscribe({ filePath: "a", model: "m", format: "txt", replaceId: 9 }, deps)).rejects.toThrow(/DATABASE_URL/);
+    expect(deps.audio?.assertAvailable).not.toHaveBeenCalled();
+  });
+
+  it("returns only paths selected by the injected expiry query", async () => {
+    const query = vi.fn(async () => ["old.wav"]);
+    await expect(handleExpiredRecordings({ paths: ["old.wav", "new.wav"], olderThanDays: 7 },
+      { expiredRecordings: query })).resolves.toEqual(["old.wav"]);
+    expect(query).toHaveBeenCalledWith(["old.wav", "new.wav"], 7);
+  });
   it("writes each pipeline event to stderr as one prefixed JSON line for the Rust shell", async () => {
     const written: string[] = [];
     const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
@@ -242,6 +281,7 @@ function makeRecord(overrides: Partial<HistoryRecord> = {}): HistoryRecord {
     startedAt: new Date("2026-07-13T00:00:00Z"),
     model: "whisper-large-v3-turbo",
     language: null,
+    detectedLanguage: null,
     formats: ["txt"],
     status: "success",
     transcriptText: "hello world",

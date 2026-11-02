@@ -14,6 +14,7 @@ const HISTORY_COLUMNS = {
   startedAt: transcriptions.startedAt,
   model: transcriptions.model,
   language: transcriptions.language,
+  detectedLanguage: transcriptions.detectedLanguage,
   formats: transcriptions.formats,
   status: transcriptions.status,
   transcriptText: transcriptions.transcriptText,
@@ -41,6 +42,7 @@ export interface HistoryRecord {
   startedAt: Date;
   model: string;
   language: string | null;
+  detectedLanguage: string | null;
   formats: string[];
   status: "success" | "failed";
   transcriptText: string | null;
@@ -69,6 +71,7 @@ export async function recordHistory(db: Db, input: HistoryRecordInput): Promise<
       sourceFileName: input.sourceFileName,
       model: input.model,
       language: input.language,
+      detectedLanguage: input.result?.language ?? null,
       formats: input.formats,
       status: input.status,
       ...(input.startedAt ? { startedAt: input.startedAt } : {}),
@@ -77,6 +80,53 @@ export async function recordHistory(db: Db, input: HistoryRecordInput): Promise<
     })
     .returning({ id: transcriptions.id });
   return row.id;
+}
+
+// A successful redo replaces the text and its anchors atomically; old notes
+// cannot point into the new transcript.
+export async function replaceTranscription(
+  db: Db,
+  id: number,
+  input: { model: string; language?: string; result: TranscriptResult },
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx.update(transcriptions).set({
+      model: input.model,
+      language: input.language ?? null,
+      detectedLanguage: input.result.language ?? null,
+      transcriptText: input.result.text,
+      segments: input.result.segments ?? null,
+    }).where(eq(transcriptions.id, id)).returning({ id: transcriptions.id });
+    if (!row) throw new Error(`Transcription ${id} not found.`);
+    await tx.delete(transcriptNotes).where(eq(transcriptNotes.transcriptionId, id));
+  });
+}
+
+export interface RecordingHistoryRow {
+  sourceFileName: string;
+  startedAt: Date;
+  status: "success" | "failed";
+}
+
+// A newer attempt protects the file even if an older attempt succeeded.
+export function selectExpiredRecordings(rows: RecordingHistoryRow[], now: Date, olderThanDays: number): string[] {
+  const byPath = new Map<string, RecordingHistoryRow[]>();
+  for (const row of rows) byPath.set(row.sourceFileName, [...(byPath.get(row.sourceFileName) ?? []), row]);
+  const cutoff = now.getTime() - olderThanDays * 86_400_000;
+  return [...byPath].filter(([, history]) =>
+    history.some((row) => row.status === "success") &&
+    Math.max(...history.map((row) => row.startedAt.getTime())) < cutoff,
+  ).map(([path]) => path);
+}
+
+export async function expiredRecordings(db: Db, paths: string[], olderThanDays: number): Promise<string[]> {
+  if (paths.length === 0) return [];
+  const rows = await db.select({
+    sourceFileName: transcriptions.sourceFileName,
+    startedAt: transcriptions.startedAt,
+    status: transcriptions.status,
+  }).from(transcriptions).where(inArray(transcriptions.sourceFileName, paths));
+  return selectExpiredRecordings(rows, new Date(), olderThanDays);
 }
 
 // ACCEPTANCE H2: list past runs, newest first.
