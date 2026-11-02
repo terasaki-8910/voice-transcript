@@ -776,7 +776,9 @@ describe("transcribe-range", () => {
       await expect(handleTranscribeRange(request, deps)).resolves.toMatchObject({ transcriptText: "SPARQL" });
       expect(replaceTranscriptRange).toHaveBeenCalledWith(expect.objectContaining({ replacement: "SPARQL",
         textStart: 2, textEnd: 4, firstSegmentIndex: 1,
-        replacementSegments: [{ start: 11.1, end: 11.8, text: "SPARQL" }] }));
+        // The cut starts RANGE_PAD_SEC before the segment at 11, so times
+        // from Whisper count from 10.8.
+        replacementSegments: [{ start: expect.closeTo(10.9), end: expect.closeTo(11.6), text: "SPARQL" }] }));
       replaceTranscriptRange.mockRejectedValueOnce(new Error("Transcript selection changed"));
       await expect(handleTranscribeRange(request, deps)).rejects.toThrow(/selection changed/);
       await expect(import("node:fs/promises").then(({ access }) => access(cut))).rejects.toThrow();
