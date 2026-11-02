@@ -3,6 +3,7 @@ import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../src/i18n/I18nContext";
 import { DisplayPreferencesProvider } from "../../src/features/preferences/DisplayPreferencesContext";
+import { VoiceInputSettingsProvider } from "../../src/features/preferences/VoiceInputSettingsContext";
 import { SelectionProvider, useSelection } from "../../src/features/selection/SelectionContext";
 import { TranscriptReader } from "../../src/features/reader/TranscriptReader";
 import type { TranscriptReaderProps } from "../../src/features/reader/TranscriptReader";
@@ -38,6 +39,7 @@ function renderReader(initialNoteCount = 0, extra: Partial<TranscriptReaderProps
     const [count, setCount] = useState(initialNoteCount);
     return (
       <I18nProvider>
+        <VoiceInputSettingsProvider>
         <DisplayPreferencesProvider>
           <SelectionProvider>
             <button type="button">before</button>
@@ -50,6 +52,7 @@ function renderReader(initialNoteCount = 0, extra: Partial<TranscriptReaderProps
             />
           </SelectionProvider>
         </DisplayPreferencesProvider>
+        </VoiceInputSettingsProvider>
       </I18nProvider>
     );
   }

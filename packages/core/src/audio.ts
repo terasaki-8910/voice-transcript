@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { NORMALIZED_SAMPLE_RATE } from "./config.js";
+import { NORMALIZED_SAMPLE_RATE, RANGE_PAD_SEC } from "./config.js";
 import type { Interval } from "./timeline.js";
 
 export interface AudioChunk {
@@ -27,8 +27,9 @@ export interface AudioBackend {
   detectSilences(file: string): Promise<number[]>;
   splitAt(file: string, boundaries: number[]): Promise<AudioChunk[]>;
   readBytes(chunk: AudioChunk): Promise<Uint8Array>;
+  extractRange?(path: string, startSec: number, endSec: number): Promise<string>;
   // Removes every temp dir this backend instance has created so far
-  // (normalize()'s and splitAt()'s own mkdtemp()s -- previously never
+  // (normalize()'s, splitAt()'s, and extractRange()'s own mkdtemp()s -- previously never
   // cleaned up, leaking a directory per transcription into the OS temp
   // dir permanently). Optional so every existing AudioBackend mock in
   // tests keeps compiling unchanged. Safe to call with nothing created
@@ -77,12 +78,12 @@ function newTmpDir(): Promise<string> {
 }
 
 // A "make a temp dir" function that also records the dir for later cleanup
-// -- returning the dir string itself is what lets normalize()/splitAt()
+// -- returning the dir string itself is what lets normalize()/splitAt()/extractRange()
 // stay simple call sites (`const dir = await makeTmpDir();`) while
 // createFfmpegBackend() (below) is the only place that actually tracks
 // anything. Recording happens the INSTANT the dir is created, before
 // ffmpeg ever runs -- not after the caller succeeds -- so a dir from a
-// normalize()/splitAt() call that fails partway is still cleaned up; that
+// normalize()/splitAt()/extractRange() call that fails partway is still cleaned up; that
 // is exactly the case a "track on success" version would miss.
 type MakeTmpDir = () => Promise<string>;
 
@@ -163,6 +164,17 @@ async function normalize(file: string, makeTmpDir: MakeTmpDir): Promise<Normaliz
   await run("ffmpeg", ["-y", "-i", file, "-ac", "1", "-ar", String(NORMALIZED_SAMPLE_RATE), "-vn", "-c:a", "flac", outPath]);
   const [{ size }, duration] = await Promise.all([stat(outPath), probeDuration(outPath)]);
   return { path: outPath, bytes: size, duration };
+}
+
+// Keep a little context around the timed segment so speech at its edges survives the cut.
+async function extractRange(file: string, startSec: number, endSec: number, makeTmpDir: MakeTmpDir): Promise<string> {
+  const dir = await makeTmpDir();
+  const outPath = join(dir, "range.flac");
+  const from = Math.max(0, startSec - RANGE_PAD_SEC);
+  const duration = endSec + RANGE_PAD_SEC - from;
+  await run("ffmpeg", ["-y", "-ss", String(from), "-i", file, "-t", String(duration),
+    "-ac", "1", "-ar", String(NORMALIZED_SAMPLE_RATE), "-vn", "-c:a", "flac", outPath]);
+  return outPath;
 }
 
 async function detectSilences(file: string): Promise<number[]> {
@@ -300,6 +312,7 @@ export function createFfmpegBackend(): AudioBackend {
     detectSilenceIntervals,
     keepIntervals: (file: string, kept: Interval[]) => keepIntervals(file, kept, trackedTmpDir),
     normalize: (file: string) => normalize(file, trackedTmpDir),
+    extractRange: (file: string, startSec: number, endSec: number) => extractRange(file, startSec, endSec, trackedTmpDir),
     splitAt: (file: string, boundaries: number[]) => splitAt(file, boundaries, trackedTmpDir),
     async readBytes(chunk: AudioChunk): Promise<Uint8Array> {
       return readFile(chunk.path);

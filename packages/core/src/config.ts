@@ -42,3 +42,7 @@ export const GROQ_TRANSCRIPTION_ENDPOINT =
   "https://api.groq.com/openai/v1/audio/transcriptions";
 
 export const OUTPUT_FORMATS: readonly OutputFormat[] = ["txt", "srt", "vtt", "json"];
+
+// Audio kept on each side of a redone passage, so a word on a segment boundary
+// is not clipped. Result times are measured from the start of this padded cut.
+export const RANGE_PAD_SEC = 0.2;

@@ -10,7 +10,7 @@
 // renders AppLayout (Sidebar + QueueView together) so that coverage still
 // exists, just through the new composition. Nav assertions moved from
 // role="tab"/aria-selected to the sidebar's nav buttons + aria-current.
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { I18nProvider } from "../../src/i18n/I18nContext";
 import { ThemeProvider } from "../../src/theme/ThemeContext";
@@ -99,6 +99,9 @@ function renderView(
 }
 
 describe("QueueView", () => {
+  beforeEach(() => {
+    invoke.mockImplementation((command: string) => Promise.resolve(command === "audio_file_exists" ? true : []));
+  });
   afterEach(() => {
     open.mockReset();
     invoke.mockReset();

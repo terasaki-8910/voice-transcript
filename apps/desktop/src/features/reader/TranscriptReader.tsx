@@ -10,7 +10,7 @@ import { useI18n } from "../../i18n/I18nContext";
 import { addDictionaryEntry, audioFileExists, copyToClipboard, exportTranscript, listNotes, pickSavePath } from "../../lib/tauri";
 import { languageLabel } from "../../lib/languageLabel";
 import { useDismissOnOutsideClick } from "../../lib/useDismiss";
-import { LANGUAGE_OPTIONS } from "../preferences/VoiceInputSettingsContext";
+import { LANGUAGE_OPTIONS, useVoiceInputSettings } from "../preferences/VoiceInputSettingsContext";
 import { useDisplayPreferences } from "../preferences/DisplayPreferencesContext";
 import { useSelection } from "../selection/SelectionContext";
 import { AnnotatedTranscript } from "../notes/AnnotatedTranscript";
@@ -44,11 +44,13 @@ function errorMessage(err: unknown): string {
 export function TranscriptReader({ title, meta, text, transcriptionId, initialNoteCount, onClose, onNoteCountChange, onTextChange, language, detectedLanguage, audioPath, retranscribe, onRetranscribe }: TranscriptReaderProps) {
   const { t } = useI18n();
   const { breakAtPeriod } = useDisplayPreferences();
+  const { model } = useVoiceInputSettings();
   const { setSelection } = useSelection();
   const [knownNoteCount] = useState(initialNoteCount);
   const { notes, replaceNotes, loaded, loadError, failures, add, update, remove, retry, discard } = useTranscriptNotes(transcriptionId, knownNoteCount);
-  const editor = useTranscriptEditor({ initialText: text, transcriptionId, notes, loaded, loadError, failures, replaceNotes, onTextChange });
+  const editor = useTranscriptEditor({ initialText: text, transcriptionId, notes, loaded, loadError, failures, replaceNotes, onTextChange, model });
   const [undoNotice, setUndoNotice] = useState(0);
+  const [undoLabel, setUndoLabel] = useState<"textDeleted" | "textReplaced">("textDeleted");
   const editorRef = useRef(editor);
   editorRef.current = editor;
   const changeNote = <T extends unknown[]>(action: (...args: T) => void) => (...args: T) => {
@@ -59,6 +61,13 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
   const [actionError, setActionError] = useState<string>();
   const [languageOpen, setLanguageOpen] = useState(false);
   const [audioExists, setAudioExists] = useState<boolean>();
+  useEffect(() => {
+    if (!audioPath) return;
+    let active = true;
+    void audioFileExists(audioPath).then((exists) => { if (active) setAudioExists(exists); })
+      .catch((err: unknown) => { if (active) { setActionError(errorMessage(err)); setAudioExists(false); } });
+    return () => { active = false; };
+  }, [audioPath]);
   const languageAnchorRef = useRef<HTMLDivElement>(null);
   const languageTriggerRef = useRef<HTMLButtonElement>(null);
   useDismissOnOutsideClick(languageOpen, () => { setLanguageOpen(false); languageTriggerRef.current?.focus(); }, languageAnchorRef);
@@ -121,7 +130,17 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
 
   const handleDeleteRange = (start: number, end: number) => {
     editor.deleteRange(start, end);
+    setUndoLabel("textDeleted");
     setUndoNotice((value) => value + 1);
+  };
+
+  const handleRedoRange = (start: number, end: number, next: string | undefined) => {
+    void editor.replaceRangeInLanguage(start, end, next).then((success) => {
+      if (success) {
+        setUndoLabel("textReplaced");
+        setUndoNotice((value) => value + 1);
+      }
+    });
   };
 
   const handleCopyText = async (value: string) => {
@@ -166,12 +185,7 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
 
   const openLanguageMenu = () => {
     if (languageOpen) { setLanguageOpen(false); return; }
-    setAudioExists(undefined);
     setLanguageOpen(true);
-    if (audioPath) void audioFileExists(audioPath).then(setAudioExists).catch((err: unknown) => {
-      setActionError(errorMessage(err));
-      setAudioExists(false);
-    });
   };
 
   const chooseLanguage = async (next: string | undefined) => {
@@ -236,14 +250,17 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
         </div>
         {actionError && <div className="row-meta fail-reason">{actionError}</div>}
         {running && <div className="row-meta">{t("retranscribeRunning").replace("{language}", retranscribe!.languageLabel)}</div>}
+        {editor.rangeRedo && <div className="row-meta">{t("rangeRedoRunning").replace("{language}", editor.rangeRedo.language ? languageLabel(editor.rangeRedo.language, t) : t("languageAuto"))}</div>}
         {retranscribe?.status === "failed" && <div className="row-meta fail-reason">{t("retranscribeFailed")} {retranscribe.error}</div>}
-        {editor.error && <div className="row-meta fail-reason">{t("textEditFailed")} {editor.error}</div>}
+        {editor.error && <div className="row-meta fail-reason">{t(editor.errorPrefix)} {editor.error}</div>}
       </div>
       <AnnotatedTranscript
         text={editor.text}
         notes={notes}
         canTakeNotes={transcriptionId !== undefined}
         canDelete={editor.canDelete}
+        canRedoRange={!!audioPath && transcriptionId !== undefined && audioExists !== false && editor.canRedoRange && !running}
+        onRedoRange={handleRedoRange}
         onCopyText={handleCopyText}
         onDeleteRange={handleDeleteRange}
         noteFailures={failures}
@@ -257,7 +274,7 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
         onLinkToDictionary={async (word, replacement) => { await addDictionaryEntry(word, replacement); }}
       />
       {undoNotice > 0 && <div className="reader-undo" role="status">
-        <span>{t("textDeleted")}</span>
+        <span>{t(undoLabel)}</span>
         <button type="button" className="btn-link" onClick={() => { editor.undo(); setUndoNotice(0); }}>{t("undo")}</button>
       </div>}
     </main>

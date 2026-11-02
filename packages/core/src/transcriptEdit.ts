@@ -28,6 +28,14 @@ export interface DeletionUndo {
   segments: Array<{ index: number; value: Segment; removed: boolean }>;
 }
 
+export interface RangeReplacementUndo {
+  deletion: DeletionUndo;
+  insertedLength: number;
+  insertedSegmentCount: number;
+  firstSegmentIndex: number;
+  resultLength: number;
+}
+
 export function expandDeletion(text: string, start: number, end: number): { start: number; end: number } {
   if (start < 0 || end > text.length || start >= end) throw new Error(`Invalid deletion range [${start}, ${end}).`);
   if (start > 0 && end < text.length && text[start - 1] === " " && text[end] === " ") return { start, end: end + 1 };
@@ -46,6 +54,19 @@ export function locateSegments(text: string, segments: Segment[]): Array<{ start
     cursor = start + trimmed.length;
     return { start, end: cursor };
   });
+}
+
+// Audio cuts follow segment boundaries even when the text selection starts inside one.
+export function segmentWindow(text: string, segments: Segment[], start: number, end: number): {
+  textStart: number; textEnd: number; timeStart: number; timeEnd: number; first: number; last: number;
+} | null {
+  const ranges = locateSegments(text, segments);
+  const indices = ranges.flatMap((range, index) => range && range.start < end && range.end > start ? [index] : []);
+  if (indices.length === 0) return null;
+  const first = indices[0];
+  const last = indices[indices.length - 1];
+  return { textStart: ranges[first]!.start, textEnd: ranges[last]!.end,
+    timeStart: segments[first].start, timeEnd: segments[last].end, first, last };
 }
 
 export function applyDeletion(input: { text: string; start: number; end: number; notes: EditNote[]; segments: Segment[] }): {
@@ -104,4 +125,40 @@ export function applyUndo(input: { text: string; notes: EditNote[]; segments: Se
     restoredSegments.splice(change.index, change.removed ? 0 : 1, change.value);
   }
   return { text: restoredText, notes: restoredNotes, segments: restoredSegments };
+}
+
+export function applyRangeReplacement(input: { text: string; start: number; end: number; replacement: string;
+  replacementSegments: Segment[]; notes: EditNote[]; segments: Segment[]; firstSegmentIndex: number }): {
+  text: string; notes: EditNote[]; segments: Segment[]; undo: RangeReplacementUndo;
+} {
+  const deleted = applyDeletion(input);
+  const { start } = input;
+  let inserted = input.replacement.trim();
+  const needsSpace = (a: string | undefined, b: string | undefined) =>
+    !!a && !!b && !/\s/.test(a) && !/\s/.test(b) && /[A-Za-z0-9]/.test(a + b);
+  if (needsSpace(deleted.text[start - 1], inserted[0])) inserted = ` ${inserted}`;
+  if (needsSpace(inserted[inserted.length - 1], deleted.text[start])) inserted += " ";
+  const text = deleted.text.slice(0, start) + inserted + deleted.text.slice(start);
+  const notes = deleted.notes.map((note) => note.startOffset >= start
+    ? { ...note, startOffset: note.startOffset + inserted.length, endOffset: note.endOffset + inserted.length }
+    : note);
+  const segments = [...deleted.segments];
+  segments.splice(input.firstSegmentIndex, 0, ...input.replacementSegments);
+  return { text, notes, segments, undo: { deletion: deleted.undo, insertedLength: inserted.length,
+    insertedSegmentCount: input.replacementSegments.length, firstSegmentIndex: input.firstSegmentIndex, resultLength: text.length } };
+}
+
+export function applyRangeUndo(input: { text: string; notes: EditNote[]; segments: Segment[]; undo: RangeReplacementUndo }): {
+  text: string; notes: EditNote[]; segments: Segment[];
+} {
+  const { text, notes, segments, undo } = input;
+  if (text.length !== undo.resultLength) throw new Error("Transcript length changed; cannot undo replacement.");
+  const start = undo.deletion.start;
+  const withoutInsertion = text.slice(0, start) + text.slice(start + undo.insertedLength);
+  const unshiftedNotes = notes.map((note) => note.startOffset >= start + undo.insertedLength
+    ? { ...note, startOffset: note.startOffset - undo.insertedLength, endOffset: note.endOffset - undo.insertedLength }
+    : note);
+  const withoutSegments = [...segments];
+  withoutSegments.splice(undo.firstSegmentIndex, undo.insertedSegmentCount);
+  return applyUndo({ text: withoutInsertion, notes: unshiftedNotes, segments: withoutSegments, undo: undo.deletion });
 }

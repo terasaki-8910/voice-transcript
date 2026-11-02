@@ -20,7 +20,7 @@ import { getVersion } from "@tauri-apps/api/app";
 // that entirely while still importing the real, shared type (not a
 // hand-duplicated copy that could drift).
 import type { OutputFormat, PipelineEvent } from "@voice-transcript/core/types";
-import type { DeletionUndo } from "@voice-transcript/core/transcript-edit";
+import type { DeletionUndo, RangeReplacementUndo } from "@voice-transcript/core/transcript-edit";
 
 export function ping(): Promise<string> {
   return invoke("ping");
@@ -423,6 +423,25 @@ export interface TranscriptEditResult {
 
 export interface TranscriptDeleteResult extends TranscriptEditResult {
   undo: DeletionUndo;
+}
+
+export interface TranscriptRangeResult extends TranscriptEditResult {
+  undo: RangeReplacementUndo;
+  replaced: { start: number; end: number; insertedLength: number };
+}
+
+export async function transcribeRange(request: {
+  id: number; startOffset: number; endOffset: number; expectedLength: number; head: string; tail: string;
+  model: string; language?: string;
+}): Promise<TranscriptRangeResult> {
+  const result = await invoke<{ transcriptText: string; notes: NoteDto[]; undo: RangeReplacementUndo;
+    replaced: TranscriptRangeResult["replaced"] }>("transcribe_range", { request });
+  return { ...result, notes: result.notes.map(fromNoteDto) };
+}
+
+export async function restoreTranscriptReplacement(request: { id: number; undo: RangeReplacementUndo }): Promise<TranscriptEditResult> {
+  const result = await invoke<{ transcriptText: string; notes: NoteDto[] }>("restore_transcript_replacement", { request });
+  return { ...result, notes: result.notes.map(fromNoteDto) };
 }
 
 export async function deleteTranscriptRange(request: {

@@ -2,14 +2,18 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useTranscriptEditor, resetTranscriptEditorForTests } from "../../src/features/notes/useTranscriptEditor";
-import { applyDeletion } from "@voice-transcript/core/transcript-edit";
+import { applyDeletion, applyRangeReplacement } from "@voice-transcript/core/transcript-edit";
 import type { TranscriptNote } from "../../src/lib/tauri";
 
 const deleteTranscriptRange = vi.fn();
 const restoreTranscriptRange = vi.fn();
+const transcribeRange = vi.fn();
+const restoreTranscriptReplacement = vi.fn();
 vi.mock("../../src/lib/tauri", () => ({
   deleteTranscriptRange: (...args: unknown[]) => deleteTranscriptRange(...args),
   restoreTranscriptRange: (...args: unknown[]) => restoreTranscriptRange(...args),
+  transcribeRange: (...args: unknown[]) => transcribeRange(...args),
+  restoreTranscriptReplacement: (...args: unknown[]) => restoreTranscriptReplacement(...args),
 }));
 
 function deferred<T>() {
@@ -24,7 +28,7 @@ function setup(initialText = "alpha beta gamma", id = 10) {
   const result = renderHook(({ seed }) => {
     const [notes, replaceNotes] = useState<TranscriptNote[]>([]);
     return useTranscriptEditor({ initialText: seed, transcriptionId: id, notes, loaded: true,
-      failures: new Map(), replaceNotes, onTextChange });
+      failures: new Map(), replaceNotes, onTextChange, model: "whisper-large-v3" });
   }, { initialProps: { seed: initialText } });
   return { ...result, onTextChange };
 }
@@ -35,7 +39,40 @@ function serverResult(text: string, start: number, end: number) {
 }
 
 describe("useTranscriptEditor", () => {
-  beforeEach(() => { resetTranscriptEditorForTests(); deleteTranscriptRange.mockReset(); restoreTranscriptRange.mockReset(); });
+  beforeEach(() => { resetTranscriptEditorForTests(); deleteTranscriptRange.mockReset(); restoreTranscriptRange.mockReset(); transcribeRange.mockReset(); restoreTranscriptReplacement.mockReset(); });
+
+  it("blocks edits while range redo runs, publishes success, and restores with replacement undo", async () => {
+    const pending = deferred<unknown>();
+    transcribeRange.mockReturnValue(pending.promise);
+    const { result, onTextChange } = setup();
+    let redo!: Promise<boolean>;
+    act(() => { redo = result.current.replaceRangeInLanguage(6, 10, "ja"); });
+    expect(result.current.rangeRedo).toEqual({ language: "ja" });
+    expect(result.current.canDelete).toBe(false);
+    expect(result.current.canRedoRange).toBe(false);
+    act(() => result.current.deleteRange(0, 5));
+    expect(deleteTranscriptRange).not.toHaveBeenCalled();
+    const replaced = applyRangeReplacement({ text: "alpha beta gamma", start: 6, end: 10,
+      replacement: "delta", replacementSegments: [], notes: [], segments: [], firstSegmentIndex: 0 });
+    await act(async () => pending.resolve({ transcriptText: replaced.text, notes: [], undo: replaced.undo }));
+    expect(await redo).toBe(true);
+    expect(result.current.text).toBe("alpha delta gamma");
+    expect(onTextChange).toHaveBeenLastCalledWith("alpha delta gamma");
+    expect(result.current.canUndo).toBe(true);
+    restoreTranscriptReplacement.mockResolvedValue({ transcriptText: "alpha beta gamma", notes: [] });
+    act(() => result.current.undo());
+    await waitFor(() => expect(restoreTranscriptReplacement).toHaveBeenCalledWith({ id: 10, undo: replaced.undo }));
+    expect(restoreTranscriptRange).not.toHaveBeenCalled();
+  });
+
+  it("keeps text unchanged when range redo fails", async () => {
+    transcribeRange.mockRejectedValue(new Error("offline"));
+    const { result } = setup();
+    await act(async () => { expect(await result.current.replaceRangeInLanguage(6, 10, "en")).toBe(false); });
+    expect(result.current.text).toBe("alpha beta gamma");
+    expect(result.current.errorPrefix).toBe("rangeRedoFailed");
+    expect(result.current.error).toBe("offline");
+  });
 
   it("applies deletion locally before the write and reports text changes", async () => {
     const pending = deferred<ReturnType<typeof serverResult>>();

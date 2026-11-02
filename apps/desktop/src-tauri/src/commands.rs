@@ -698,6 +698,19 @@ pub struct RestoreTranscriptRangeRequest {
     pub undo: serde_json::Value,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscribeRangeRequest {
+    pub id: i64,
+    pub start_offset: i64,
+    pub end_offset: i64,
+    pub expected_length: i64,
+    pub head: String,
+    pub tail: String,
+    pub model: String,
+    pub language: Option<String>,
+}
+
 #[tauri::command]
 pub async fn delete_transcript_range(app: tauri::AppHandle, request: DeleteTranscriptRangeRequest) -> Result<serde_json::Value, String> {
     let arg_json = serde_json::json!({
@@ -715,6 +728,26 @@ pub async fn delete_transcript_range(app: tauri::AppHandle, request: DeleteTrans
 pub async fn restore_transcript_range(app: tauri::AppHandle, request: RestoreTranscriptRangeRequest) -> Result<serde_json::Value, String> {
     let arg_json = serde_json::json!({ "id": request.id, "undo": request.undo }).to_string();
     call_sidecar(&app, "restore-transcript-range", &arg_json).await
+}
+
+#[tauri::command]
+pub async fn transcribe_range(app: tauri::AppHandle, request: TranscribeRangeRequest) -> Result<serde_json::Value, String> {
+    let arg_json = serde_json::json!({
+        "id": request.id, "startOffset": request.start_offset, "endOffset": request.end_offset,
+        "expectedLength": request.expected_length, "head": request.head, "tail": request.tail,
+        "model": request.model, "language": request.language,
+    }).to_string();
+    let key_fallback = if std::env::var("GROQ_API_KEY").is_err() { crate::config::read_api_key(&app) } else { None };
+    let mut extra_env: Vec<(&str, String)> = key_fallback.map(|key| ("GROQ_API_KEY", key)).into_iter().collect();
+    extra_env.extend(db_env(&app));
+    extra_env.extend(login_shell_path());
+    run_sidecar(&app, "transcribe-range", &arg_json, extra_env, |_| {}).await
+}
+
+#[tauri::command]
+pub async fn restore_transcript_replacement(app: tauri::AppHandle, request: RestoreTranscriptRangeRequest) -> Result<serde_json::Value, String> {
+    let arg_json = serde_json::json!({ "id": request.id, "undo": request.undo }).to_string();
+    call_sidecar(&app, "restore-transcript-replacement", &arg_json).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -744,6 +777,12 @@ mod tests {
             "id": 3, "undo": { "start": 1, "removedText": "abc", "resultLength": 7, "notes": [], "segments": [] }
         })).expect("restore request");
         assert_eq!(restore.undo["removedText"], "abc");
+        let replacement: TranscribeRangeRequest = serde_json::from_value(serde_json::json!({
+            "id": 3, "startOffset": 1, "endOffset": 4, "expectedLength": 10,
+            "head": "abc", "tail": "abc", "model": "whisper-large-v3", "language": "ja"
+        })).expect("replacement request");
+        assert_eq!(replacement.end_offset, 4);
+        assert_eq!(replacement.language.as_deref(), Some("ja"));
     }
 
     #[test]

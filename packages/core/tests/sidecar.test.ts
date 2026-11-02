@@ -28,6 +28,7 @@ import {
   handleDeleteNote,
   handleDeleteTranscriptRange,
   handleRestoreTranscriptRange,
+  handleTranscribeRange,
   parseDictionaryImport,
   errorMessage,
   main,
@@ -728,5 +729,60 @@ describe("transcript edit sidecar handlers", () => {
     vi.stubEnv("DATABASE_URL", "");
     await expect(handleDeleteTranscriptRange({ id: 1, startOffset: 0, endOffset: 1, expectedLength: 1, head: "x", tail: "x" })).rejects.toThrow("DATABASE_URL not set");
     await expect(handleRestoreTranscriptRange({ id: 1, undo: { start: 0, removedText: "x", resultLength: 0, notes: [], segments: [] } })).rejects.toThrow("DATABASE_URL not set");
+  });
+});
+
+describe("transcribe-range", () => {
+  const request = { id: 7, startOffset: 2, endOffset: 4, expectedLength: 6,
+    head: "cd", tail: "cd", model: "whisper-large-v3", language: "en" };
+
+  it("requires the key and database before looking up a row or calling audio", async () => {
+    vi.stubEnv("DATABASE_URL", "");
+    const getHistory = vi.fn();
+    const audio = makeAudio();
+    await expect(handleTranscribeRange(request, { env: {}, getHistory, audio })).rejects.toThrow(/GROQ_API_KEY/);
+    await expect(handleTranscribeRange(request, { env: { GROQ_API_KEY: "dummy" }, getHistory, audio })).rejects.toThrow(/DATABASE_URL/);
+    expect(getHistory).not.toHaveBeenCalled();
+    expect(audio.assertAvailable).not.toHaveBeenCalled();
+  });
+
+  it("cuts, shifts segments, applies dictionary, and removes the cut even when the locked write rejects stale text", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vt-range-test-"));
+    const source = join(dir, "source.flac");
+    const cut = join(dir, "cut.flac");
+    await import("node:fs/promises").then(({ writeFile }) => writeFile(source, "source"));
+    const audio: AudioBackend = {
+      ...makeAudio(),
+      extractRange: vi.fn(async () => {
+        await import("node:fs/promises").then(({ writeFile }) => writeFile(cut, "cut"));
+        return cut;
+      }),
+      normalize: vi.fn(async () => ({ path: cut, bytes: 100, duration: 1 })),
+      splitAt: vi.fn(async () => [{ path: cut, offset: 0, duration: 1, bytes: 100 }]),
+      cleanup: vi.fn(async () => { await rm(cut, { force: true }); }),
+    };
+    const row = makeRecord({ id: 7, sourceFileName: source, transcriptText: "abcdef",
+      segments: [{ start: 10, end: 11, text: "ab" }, { start: 11, end: 12, text: "cd" }, { start: 12, end: 13, text: "ef" }] });
+    const replaceTranscriptRange = vi.fn(async (input) => ({ transcriptText: input.replacement,
+      notes: [], undo: { deletion: { start: 2, removedText: "cd", resultLength: 4, notes: [], segments: [] },
+        insertedLength: 6, insertedSegmentCount: 1, firstSegmentIndex: 1, resultLength: 10 },
+      replaced: { start: 2, end: 4, insertedLength: 6 } }));
+    const deps: SidecarDeps = { env: { GROQ_API_KEY: "dummy" }, audio,
+      getHistory: vi.fn(async () => row), replaceTranscriptRange,
+      listDictionary: vi.fn(async () => [makeDictionaryRecord({ word: "スパークル", replacement: "SPARQL" })]),
+      makeTranscriber: vi.fn(() => ({ transcribe: vi.fn(async () => ({ text: "スパークル",
+        segments: [{ start: 0.1, end: 0.8, text: "スパークル" }] })) })) };
+    try {
+      await expect(handleTranscribeRange(request, deps)).resolves.toMatchObject({ transcriptText: "SPARQL" });
+      expect(replaceTranscriptRange).toHaveBeenCalledWith(expect.objectContaining({ replacement: "SPARQL",
+        textStart: 2, textEnd: 4, firstSegmentIndex: 1,
+        replacementSegments: [{ start: 11.1, end: 11.8, text: "SPARQL" }] }));
+      replaceTranscriptRange.mockRejectedValueOnce(new Error("Transcript selection changed"));
+      await expect(handleTranscribeRange(request, deps)).rejects.toThrow(/selection changed/);
+      await expect(import("node:fs/promises").then(({ access }) => access(cut))).rejects.toThrow();
+      expect(audio.cleanup).toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

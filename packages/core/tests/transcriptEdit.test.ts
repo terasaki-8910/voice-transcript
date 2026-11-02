@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyDeletion, applyUndo, expandDeletion, locateSegments } from "../src/transcriptEdit.js";
+import { applyDeletion, applyUndo, applyRangeReplacement, applyRangeUndo, expandDeletion, locateSegments, segmentWindow } from "../src/transcriptEdit.js";
 import type { EditNote } from "../src/transcriptEdit.js";
 import type { Segment } from "../src/types.js";
 
@@ -59,5 +59,39 @@ describe("transcript deletion", () => {
     const undoneSecond = applyUndo({ ...second, undo: second.undo });
     const undoneFirst = applyUndo({ ...undoneSecond, undo: first.undo });
     expect(undoneFirst).toEqual({ text, notes: [], segments });
+  });
+});
+
+describe("transcript range replacement", () => {
+  it("expands a partial selection to the first and last overlapping timed segments", () => {
+    const segments = [{ start: 2, end: 3, text: "hello" }, { start: 3, end: 4, text: " world" }];
+    expect(segmentWindow("hello world", segments, 2, 8)).toEqual({ textStart: 0, textEnd: 11,
+      timeStart: 2, timeEnd: 4, first: 0, last: 1 });
+    expect(segmentWindow("hello world", segments, 5, 6)).toBeNull();
+  });
+
+  it("round trips notes, segments, and ASCII/Japanese boundaries with a small JSON undo", () => {
+    const cases = [
+      { text: "abc def ghi", start: 4, end: 7, replacement: "X", segments: [
+        { start: 0, end: 1, text: "abc" }, { start: 1, end: 2, text: "def" }, { start: 2, end: 3, text: "ghi" }] },
+      { text: "日本語Englishです", start: 3, end: 10, replacement: "Bonjour", segments: [
+        { start: 0, end: 1, text: "日本語" }, { start: 1, end: 2, text: "English" }, { start: 2, end: 3, text: "です" }] },
+      { text: "abc def", start: 0, end: 3, replacement: "Z", segments: [
+        { start: 0, end: 1, text: "abc" }, { start: 1, end: 2, text: "def" }] },
+      { text: "abc def", start: 4, end: 7, replacement: "Z", segments: [
+        { start: 0, end: 1, text: "abc" }, { start: 1, end: 2, text: "def" }] },
+    ];
+    for (const item of cases) {
+      const notes = [note(1, item.text, 0, 2), note(2, item.text, item.start, item.end),
+        note(3, item.text, item.end, item.text.length), note(4, item.text, Math.max(0, item.start - 1), item.text.length)];
+      const window = segmentWindow(item.text, item.segments, item.start, item.end)!;
+      const replacementSegments = [{ start: window.timeStart, end: window.timeEnd, text: item.replacement }];
+      const replaced = applyRangeReplacement({ text: item.text, start: window.textStart, end: window.textEnd,
+        replacement: item.replacement, replacementSegments, notes, segments: item.segments,
+        firstSegmentIndex: window.first });
+      expect(JSON.parse(JSON.stringify(replaced.undo))).toEqual(replaced.undo);
+      expect(replaced.undo).not.toHaveProperty("text");
+      expect(applyRangeUndo(replaced)).toEqual({ text: item.text, notes: [...notes].sort((a, b) => a.startOffset - b.startOffset), segments: item.segments });
+    }
   });
 });

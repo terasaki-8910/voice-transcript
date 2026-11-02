@@ -470,6 +470,15 @@ integration acceptance.
   `sidecar.test.ts`, `useTranscriptEditor.test.tsx`). The SQL itself was checked once
   on real Postgres inside a rolled-back transaction (2026-11-02), since these
   tests do not connect to a database.
+- **L15** — Redoing a selected passage expands to whole segments, cuts that audio,
+  and replaces only that text and those segments, with result times on the source's
+  timeline; every check that can fail runs before the API call, and text that changed
+  during transcribing is refused at the write; undo reproduces text, notes, and
+  segments exactly; while it runs, no other edit can start
+  (`packages/core/tests/transcriptEdit.test.ts`, `sidecar.test.ts`,
+  `useTranscriptEditor.test.tsx`, `AnnotatedTranscript.test.tsx`). Real ffmpeg and
+  real SQL were checked once inside a rolled-back transaction with a stubbed
+  transcriber (2026-11-02). A real Groq redo is manual.
 
 ## M. Search
 - **M1** — `searchHistory()` matches a term against title, transcript body,

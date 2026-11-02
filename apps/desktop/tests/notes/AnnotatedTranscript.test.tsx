@@ -134,6 +134,29 @@ describe("AnnotatedTranscript", () => {
     expect(document.activeElement).toBe(screen.getByPlaceholderText(/TogoMCP/));
   });
 
+  it("opens a language panel and calls range redo; disables it when unavailable", () => {
+    const onRedoRange = vi.fn();
+    const { container, rerender } = renderTranscript({ canRedoRange: true, onRedoRange });
+    const paragraph = container.querySelector("p")!;
+    select(paragraph.firstChild!, 0, paragraph.firstChild!, 6);
+    fireEvent.contextMenu(paragraph, { clientX: 20, clientY: 20 });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Redo this part in..." }));
+    expect(screen.queryByRole("menuitem", { name: "Add note" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Auto-detect" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Japanese" }));
+    expect(onRedoRange).toHaveBeenCalledWith(0, 6, "ja");
+    expect(screen.queryByRole("menu")).toBeNull();
+    rerender(<I18nProvider><AnnotatedTranscript text="2GOMCPについて話しました" notes={[]} noteFailures={new Map()}
+      breakAtPeriod={false} canTakeNotes canDelete={false} canRedoRange={false}
+      onCopyText={async () => {}} onDeleteRange={() => {}} onAddNote={() => {}} onUpdateNote={() => {}}
+      onDeleteNote={() => {}} onRetryNote={() => {}} onDiscardNote={() => {}}
+      onLinkToDictionary={async () => {}} /></I18nProvider>);
+    const current = container.querySelector("p")!;
+    select(current.firstChild!, 0, current.firstChild!, 6);
+    fireEvent.contextMenu(current);
+    expect(screen.getByRole("menuitem", { name: "Redo this part in..." }).hasAttribute("disabled")).toBe(true);
+  });
+
   it("disables add note for overlaps and unsaved transcripts, and delete when unavailable", () => {
     const { container } = renderTranscript({ notes: [makeNote()], canTakeNotes: false, canDelete: false });
     const paragraph = container.querySelector("p")!;
