@@ -4,7 +4,7 @@
 //
 // `stack` is a plain list of entry ids in the order they were first opened;
 // `pointer` is the current position in it; `isOpen` tracks whether the entry
-// at `pointer` is currently expanded (a "Close" click clears this WITHOUT
+// at `pointer` is showing in the reader (closing it clears this WITHOUT
 // touching the stack, so back() can still reach it -- re-opening the same
 // entry from a closed state does not push a duplicate). Opening a
 // DIFFERENT entry than the one at `pointer` truncates anything ahead of it

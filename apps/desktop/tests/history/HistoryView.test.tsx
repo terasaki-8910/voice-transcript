@@ -29,6 +29,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../src/i18n/I18nContext";
 import { DisplayPreferencesProvider } from "../../src/features/preferences/DisplayPreferencesContext";
 import { HistoryProvider } from "../../src/features/history/HistoryContext";
+import { useHistoryNav } from "../../src/features/history/HistoryNavContext";
 import { HistoryNavProvider } from "../../src/features/history/HistoryNavContext";
 import { HistoryView } from "../../src/features/history/HistoryView";
 import { NavProvider } from "../../src/features/nav/NavContext";
@@ -142,14 +143,20 @@ describe("HistoryView", () => {
     expect(screen.getByText("a.m4a")).toBeDefined();
   });
 
-  it("lists entries and expands a transcript via View", async () => {
-    renderView(async () => [makeEntry()]);
-
+  it("View records navigation without rendering a row preview", async () => {
+    function CurrentId() {
+      const { currentId } = useHistoryNav();
+      return <span data-testid="current-id">{currentId ?? "none"}</span>;
+    }
+    renderWithProviders(<HistoryProvider listHistoryFn={async () => [makeEntry()]}>
+      <CurrentId />
+      <HistoryView />
+    </HistoryProvider>);
     await waitFor(() => expect(screen.getByText("a.m4a")).toBeDefined());
-    expect(screen.queryByText("hello world")).toBeNull();
-
     fireEvent.click(screen.getByRole("button", { name: "View" }));
-    expect(screen.getByText("hello world")).toBeDefined();
+    expect(screen.getByTestId("current-id").textContent).toBe("1");
+    expect(screen.queryByText("hello world")).toBeNull();
+    expect(screen.getByRole("button", { name: "View" })).toBeDefined();
   });
 
   it("Trash audio (via the delete menu) asks for confirmation first, then disables itself once trashed", async () => {
@@ -366,6 +373,26 @@ describe("HistoryView", () => {
 
     await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith("hello world"));
     await waitFor(() => expect(screen.getByRole("button", { name: "Copied" })).toBeDefined());
+  });
+
+  it("Copy with notes fetches notes on click and reports a fetch failure", async () => {
+    renderView(async () => [makeEntry({ noteCount: 1 })]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy transcript" })).toBeDefined());
+    expect(invoke).not.toHaveBeenCalledWith("list_notes", { transcriptionId: 1 });
+    invoke.mockResolvedValueOnce([{
+      id: 5, transcriptionId: 1, startOffset: 0, endOffset: 5, quotedText: "hello",
+      note: "greeting", createdAt: "2026-09-25T00:00:00.000Z", updatedAt: "2026-09-25T00:00:00.000Z",
+    }]);
+    fireEvent.click(screen.getByRole("button", { name: "Copy transcript" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy with notes" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("list_notes", { transcriptionId: 1 }));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining("greeting")));
+
+    invoke.mockRejectedValueOnce(new Error("notes unavailable"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy transcript" })).toBeDefined(), { timeout: 2500 });
+    fireEvent.click(screen.getByRole("button", { name: "Copy transcript" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy with notes" }));
+    await waitFor(() => expect(screen.getByText("notes unavailable")).toBeDefined());
   });
 
   it("a Copy failure surfaces an error instead of silently doing nothing", async () => {

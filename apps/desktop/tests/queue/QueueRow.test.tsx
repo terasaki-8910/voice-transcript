@@ -15,6 +15,7 @@ import { I18nProvider } from "../../src/i18n/I18nContext";
 import { DisplayPreferencesProvider } from "../../src/features/preferences/DisplayPreferencesContext";
 import { VoiceInputSettingsProvider } from "../../src/features/preferences/VoiceInputSettingsContext";
 import { QueueProvider, useQueue } from "../../src/features/queue/QueueContext";
+import { NavProvider, useNav } from "../../src/features/nav/NavContext";
 import { QueueRow } from "../../src/features/queue/QueueRow";
 import { SelectionProvider } from "../../src/features/selection/SelectionContext";
 import type { TranscribeProgress, TranscribeRequest, TranscribeResponse } from "../../src/lib/tauri";
@@ -25,6 +26,8 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 
 const invoke = vi.fn();
+const writeTextMock = vi.fn();
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: (...args: unknown[]) => writeTextMock(...args) }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...args),
 }));
@@ -41,9 +44,11 @@ function RowHarness({
       <DisplayPreferencesProvider>
         <VoiceInputSettingsProvider>
           <SelectionProvider>
+            <NavProvider>
             <QueueProvider transcribeFn={transcribeFn} subscribeProgressFn={subscribeProgressFn}>
               <RowList />
             </QueueProvider>
+            </NavProvider>
           </SelectionProvider>
         </VoiceInputSettingsProvider>
       </DisplayPreferencesProvider>
@@ -52,12 +57,16 @@ function RowHarness({
 }
 
 function RowList() {
-  const { items, addFiles } = useQueue();
+  const { items, addFiles, setNoteCount } = useQueue();
+  const { queueReaderId, closeQueueReader } = useNav();
   return (
     <div>
       <button type="button" onClick={() => addFiles(["/audio/a.m4a"])}>
         add
       </button>
+      <span data-testid="reader-id">{queueReaderId ?? "none"}</span>
+      <button type="button" onClick={closeQueueReader}>close-reader</button>
+      <button type="button" onClick={() => items[0] && setNoteCount(items[0].id, 1)}>set-note-count</button>
       {items.map((item) => (
         <QueueRow key={item.id} item={item} />
       ))}
@@ -66,18 +75,16 @@ function RowList() {
 }
 
 describe("QueueRow", () => {
-  it("a done item shows the Done chip and expands its transcript via View", async () => {
+  it("a done item opens its reader without an inline preview", async () => {
     render(<RowHarness transcribeFn={() => Promise.resolve({ text: "hello world", rendered: "hello world" })} />);
     fireEvent.click(screen.getByText("add"));
-
     await waitFor(() => expect(screen.getByText("Done")).toBeDefined());
-    expect(screen.queryByText("hello world")).toBeNull();
-
     fireEvent.click(screen.getByRole("button", { name: "View" }));
-    expect(screen.getByText("hello world")).toBeDefined();
-
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByTestId("reader-id").textContent).not.toBe("none");
     expect(screen.queryByText("hello world")).toBeNull();
+    expect(screen.getByRole("button", { name: "View" })).toBeDefined();
+    fireEvent.click(screen.getByText("close-reader"));
+    expect(screen.getByTestId("reader-id").textContent).toBe("none");
   });
 
   it("a done item whose history write was deferred says so; otherwise the notice is absent", async () => {
@@ -114,6 +121,25 @@ describe("QueueRow", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByText("Done")).toBeDefined());
+  });
+
+  it("Copy with notes fetches notes only after the menu action", async () => {
+    invoke.mockReset();
+    writeTextMock.mockReset();
+    writeTextMock.mockResolvedValue(undefined);
+    render(<RowHarness transcribeFn={() => Promise.resolve({ text: "hello world", rendered: "hello world", id: 10 })} />);
+    fireEvent.click(screen.getByText("add"));
+    await waitFor(() => expect(screen.getByText("Done")).toBeDefined());
+    fireEvent.click(screen.getByText("set-note-count"));
+    expect(invoke).not.toHaveBeenCalledWith("list_notes", { transcriptionId: 10 });
+    invoke.mockResolvedValueOnce([{
+      id: 5, transcriptionId: 10, startOffset: 0, endOffset: 5, quotedText: "hello",
+      note: "greeting", createdAt: "2026-09-25T00:00:00.000Z", updatedAt: "2026-09-25T00:00:00.000Z",
+    }]);
+    fireEvent.click(screen.getByRole("button", { name: "Copy transcript" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy with notes" }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("list_notes", { transcriptionId: 10 }));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining("greeting")));
   });
 
   it("Export picks a save path and writes the transcript directly, without needing View first", async () => {

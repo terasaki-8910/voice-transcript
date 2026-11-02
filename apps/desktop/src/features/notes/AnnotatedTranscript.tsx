@@ -1,9 +1,9 @@
 // Transcript notes (SPEC.md > Transcript notes). Renders one transcript's
 // body with its notes highlighted, and owns the two popovers that create/
-// view/edit/delete a note -- HistoryRow and QueueRow each own a
-// useTranscriptNotes() instance and pass its state/actions in here as
+// view/edit/delete a note -- TranscriptReader owns the
+// useTranscriptNotes() instance and passes its state/actions in here as
 // props, so this component itself never touches Tauri IPC directly (easy
-// to test with plain mock callbacks, and the parent row's copy button can
+// to test with plain mock callbacks, and the reader's copy button can
 // read the same `notes` array without a second fetch).
 //
 // Optimistic (2026-09-29, user-reported): add/edit/delete apply to local

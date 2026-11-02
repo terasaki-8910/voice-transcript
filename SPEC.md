@@ -152,6 +152,19 @@ history of past runs.
   Standard OS/Tauri menu conventions (About, Quit, Edit commands, Window
   menu on macOS, etc.) are included by platform convention and aren't
   itemized here.
+- **Reading view (added 2026-11-02, user-requested, for reviewing minutes in the
+  app rather than only copying them out).** "View" on a Queue or History row opens
+  the transcript in a view that fills the content pane, replacing the small
+  preview that used to expand inside the row. A bar that stays in place while the
+  text scrolls holds a back button, the title, the date, and copy and export; the
+  recording bar stays visible above it. Text runs in one column about 42em wide,
+  at a larger size and with more line spacing than the list, and the width grows
+  with the text size so lines stay the same length. Back, Escape, and the
+  sidebar's Queue and History items return to the list, which was kept mounted, so
+  its scroll position and bulk selection are still there. The sidebar's back and
+  forward buttons and search results open entries here. Rows still copy and export
+  directly; "copy with notes" fetches the row's notes when clicked, since rows no
+  longer hold them. Notes are added and edited only in this view.
 - **Transcript text size (added 2026-11-02, user-requested, for reading minutes
   in the app rather than only copying them out):** Cmd/Ctrl with plus, minus, or
   0 changes the size of transcript body text in Queue and History, in fixed steps
@@ -452,7 +465,7 @@ history of past runs.
   touching the transcript body itself. Available on any row that has a
   saved history entry, in both **Queue** (a just-finished item, before it's
   even been looked at in History) and **History**: select a run of text in
-  the row's expanded preview, a small popover opens for the note; a saved
+  the reading view, a small popover opens for the note; a saved
   note renders as a highlighted span, click it to view/edit/delete.
 - **The transcript body is never edited.** This was a deliberate choice
   between "correct the text in place" and "leave a side comment," made in

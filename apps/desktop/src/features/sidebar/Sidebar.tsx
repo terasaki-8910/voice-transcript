@@ -44,9 +44,9 @@ interface SidebarProps {
 
 export function Sidebar({ preferencesOpen, onOpenPreferences, onOpenSearch }: SidebarProps) {
   const { t } = useI18n();
-  const { activeTab, setActiveTab } = useNav();
+  const { activeTab, setActiveTab, closeQueueReader } = useNav();
   const { searchQuery, setSearchQuery } = useHistory();
-  const { canGoBack, canGoForward, back, forward } = useHistoryNav();
+  const { canGoBack, canGoForward, back, forward, close } = useHistoryNav();
   const { addFiles } = useQueue();
   const recording = useRecording();
   const [isCollapsed, setIsCollapsed] = useState(isNarrowWindow);
@@ -151,7 +151,7 @@ export function Sidebar({ preferencesOpen, onOpenPreferences, onOpenSearch }: Si
           type="button"
           className="sidebar-nav-item"
           aria-current={!preferencesOpen && activeTab === "queue" ? "page" : undefined}
-          onClick={() => setActiveTab("queue")}
+          onClick={() => { close(); closeQueueReader(); setActiveTab("queue"); }}
         >
           <FiInbox className="sidebar-nav-icon" aria-hidden="true" />
           <span>{t("queue")}</span>
@@ -160,7 +160,7 @@ export function Sidebar({ preferencesOpen, onOpenPreferences, onOpenSearch }: Si
           type="button"
           className="sidebar-nav-item"
           aria-current={!preferencesOpen && activeTab === "history" ? "page" : undefined}
-          onClick={() => setActiveTab("history")}
+          onClick={() => { close(); closeQueueReader(); setActiveTab("history"); }}
         >
           <FiClock className="sidebar-nav-icon" aria-hidden="true" />
           <span>{t("history")}</span>
