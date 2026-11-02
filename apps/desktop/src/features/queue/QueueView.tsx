@@ -9,81 +9,86 @@
 //
 // Sidebar redesign (2026-07-19): nav, "Add files", and the theme/language
 // toggles all moved out to Sidebar.tsx -- this component is now pure content.
+//
+// Reading view (2026-11-02, SPEC.md > Reading view): an open transcript
+// replaces the list here. The list stays mounted but hidden, so History's bulk
+// selection survives; its scroll position is saved and restored explicitly.
+import { useLayoutEffect, useRef } from "react";
 import { useI18n } from "../../i18n/I18nContext";
 import { useQueue } from "./QueueContext";
 import { QueueRow } from "./QueueRow";
 import { useDragDrop } from "./useDragDrop";
 import { HistoryView } from "../history/HistoryView";
+import { useHistory } from "../history/HistoryContext";
+import { useHistoryNav } from "../history/HistoryNavContext";
+import { RecordingBar } from "../recording/RecordingBar";
+import { TranscriptReader } from "../reader/TranscriptReader";
+import { basename } from "../../lib/path";
 import { useNav } from "../nav/NavContext";
-import { useRecording } from "../recording/RecordingContext";
-import { formatElapsed } from "../recording/formatElapsed";
-import { RecordingWaveform } from "../recording/RecordingWaveform";
 import "./queue.css";
-
-// Recording (SPEC.md > Microphone recording): visible regardless of which
-// tab is active, since recording keeps running in the background if the
-// user switches to History -- unlike the Sidebar's record button, this bar
-// survives the sidebar auto-collapsing on a narrow window (sidebar.css
-// hides .sidebar-primary-row below 640px; this bar lives in the always-
-// visible content pane instead).
-function RecordingBar() {
-  const { t } = useI18n();
-  const recording = useRecording();
-  if (recording.status === "idle") return null;
-
-  return (
-    <div className="recording-bar" role="status">
-      <span className="recording-dot" aria-hidden="true" />
-      <span>{t("recording")}</span>
-      <span className="recording-elapsed">{formatElapsed(recording.elapsedSeconds)}</span>
-      {recording.micUnavailable && <span className="recording-warning">{t("recordingMicUnavailable")}</span>}
-      {recording.liveSilentSources.includes("microphone") && (
-        <span className="recording-warning">{t("recordingLiveSilentMic")}</span>
-      )}
-      {recording.liveSilentSources.includes("system audio") && (
-        <span className="recording-warning">
-          {t("recordingLiveSilent").replace("{sources}", t("audioSourceSystem"))}
-        </span>
-      )}
-      <RecordingWaveform />
-      <button
-        type="button"
-        className="btn-link"
-        disabled={recording.status === "stopping"}
-        onClick={() => void recording.stop()}
-      >
-        {t("stopRecording")}
-      </button>
-    </div>
-  );
-}
 
 export function QueueView() {
   const { t } = useI18n();
-  const { items, addFiles } = useQueue();
+  const { items, addFiles, setNoteCount: setQueueNoteCount } = useQueue();
+  const { items: historyItems, setNoteCount: setHistoryNoteCount } = useHistory();
+  const { currentId, close } = useHistoryNav();
   const { isDragging } = useDragDrop(addFiles);
-  const { activeTab } = useNav();
+  const { activeTab, queueReaderId, closeQueueReader } = useNav();
+  const queueItem = activeTab === "queue" ? items.find((item) => item.id === queueReaderId && item.result?.text) : undefined;
+  const historyItem = activeTab === "history" ? historyItems.find((item) => item.id === currentId && item.transcriptText) : undefined;
+  const readerKey = historyItem ? `history-${historyItem.id}` : queueItem ? `queue-${queueItem.id}` : null;
+  const listRef = useRef<HTMLElement>(null);
+  const scrollTopRef = useRef(0);
+  const previousReaderKeyRef = useRef<string | null>(null);
 
-  if (activeTab === "history") {
-    return (
-      <main className="queue" aria-label="Transcription history">
-        <RecordingBar />
-        <HistoryView />
-      </main>
-    );
-  }
+  useLayoutEffect(() => {
+    if (readerKey && !previousReaderKeyRef.current) scrollTopRef.current = listRef.current?.scrollTop ?? 0;
+    if (!readerKey && previousReaderKeyRef.current && listRef.current) listRef.current.scrollTop = scrollTopRef.current;
+    previousReaderKeyRef.current = readerKey;
+  }, [readerKey]);
 
   return (
-    <main className="queue" aria-label="Transcription queue">
-      <RecordingBar />
-      <div className={`drop-zone${isDragging ? " is-dragging" : ""}`}>{t("dropHint")}</div>
-      {items.length === 0 ? (
-        <p style={{ fontSize: "var(--text-sm)", color: "var(--color-ink-muted)", textAlign: "center" }}>
-          {t("emptyQueue")}
-        </p>
-      ) : (
-        items.map((item) => <QueueRow key={item.id} item={item} />)
+    <>
+      <main ref={listRef} className="queue" aria-label={activeTab === "history" ? "Transcription history" : "Transcription queue"} hidden={readerKey !== null}>
+        {!readerKey && <RecordingBar />}
+        {activeTab === "history" ? (
+          <HistoryView />
+        ) : (
+          <>
+            <div className={`drop-zone${isDragging ? " is-dragging" : ""}`}>{t("dropHint")}</div>
+            {items.length === 0 ? (
+              <p style={{ fontSize: "var(--text-sm)", color: "var(--color-ink-muted)", textAlign: "center" }}>
+                {t("emptyQueue")}
+              </p>
+            ) : (
+              items.map((item) => <QueueRow key={item.id} item={item} />)
+            )}
+          </>
+        )}
+      </main>
+      {historyItem && (
+        <TranscriptReader
+          key={readerKey}
+          title={historyItem.title ?? basename(historyItem.sourceFileName)}
+          meta={historyItem.startedAt.toLocaleString()}
+          text={historyItem.transcriptText!}
+          transcriptionId={historyItem.id}
+          initialNoteCount={historyItem.noteCount}
+          onClose={close}
+          onNoteCountChange={(count) => setHistoryNoteCount(historyItem.id, count)}
+        />
       )}
-    </main>
+      {queueItem && (
+        <TranscriptReader
+          key={readerKey}
+          title={queueItem.fileName}
+          text={queueItem.result!.text}
+          transcriptionId={queueItem.result!.id}
+          initialNoteCount={queueItem.noteCount ?? 0}
+          onClose={closeQueueReader}
+          onNoteCountChange={(count) => setQueueNoteCount(queueItem.id, count)}
+        />
+      )}
+    </>
   );
 }

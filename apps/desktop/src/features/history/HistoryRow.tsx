@@ -1,32 +1,4 @@
-// F18 (gui-history). Same row shape as QueueRow (queue/QueueRow.tsx) for
-// visual consistency, with two distinct destructive actions: "Trash audio"
-// (G7, keeps the record) and "Delete" (G9, removes the record and trashes
-// the audio too if it's still there). F21: "View" also records this item as
-// the current selection, so the native menu's Export item has something to
-// act on.
-//
-// Post-integration fix batch (2026-07-13, user testing feedback):
-// - Both destructive actions now require an OS-native confirm() dialog
-//   first -- previously they fired immediately on click.
-// - Trash/Delete render as icon buttons (react-icons/fi) instead of plain
-//   text links, with Delete in --color-danger (a design token, never a
-//   hardcoded hex) since it's the more final of the two actions.
-// - Export is now also available directly on the row (previously only
-//   reachable via the native menu's Export item + a prior "View" click to
-//   set the selection) -- exports this row's own transcript directly,
-//   independent of SelectionContext.
-//
-// Sidebar follow-up (2026-07-19): "expanded" is no longer a local useState --
-// it's derived from HistoryNavContext's currentId, so the sidebar's
-// back/forward buttons can drive which row is open from outside this
-// component (see HistoryNavContext.tsx for the stack semantics).
-//
-// Sidebar polish (2026-07-19, real-usage feedback -- the two separate
-// destructive icons read as confusing): Trash/Delete are now ONE icon
-// button (DeleteMenu, below) that opens a small 2-item menu -- the
-// underlying handleTrash/handleDelete and their confirm() dialogs are
-// unchanged, only the entry point moved. The slot this frees up gets a new
-// Copy-transcript button.
+// History item actions, rename, and deletion. Opening a transcript is handled by QueueView.
 import { useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
@@ -35,14 +7,10 @@ import { useI18n } from "../../i18n/I18nContext";
 import { useHistory } from "./HistoryContext";
 import { useHistoryNav } from "./HistoryNavContext";
 import type { HistoryEntry } from "../../lib/tauri";
-import { pickSavePath, exportTranscript, copyToClipboard, addDictionaryEntry } from "../../lib/tauri";
+import { pickSavePath, exportTranscript, copyToClipboard, listNotes } from "../../lib/tauri";
 import { basename } from "../../lib/path";
-import { useSelection } from "../selection/SelectionContext";
-import { useDisplayPreferences } from "../preferences/DisplayPreferencesContext";
 import { useDismissOnOutsideClick } from "../../lib/useDismiss";
 import { isImeComposing } from "../../lib/ime";
-import { useTranscriptNotes } from "../notes/useTranscriptNotes";
-import { AnnotatedTranscript } from "../notes/AnnotatedTranscript";
 import { CopyMenu } from "../notes/CopyMenu";
 import { formatWithNotes } from "../notes/notesFormat";
 
@@ -147,11 +115,7 @@ export function HistoryRow({
 }) {
   const { t } = useI18n();
   const { trash, remove, rename, actionErrors, reportActionError } = useHistory();
-  const { setSelection } = useSelection();
-  const { currentId, view, close } = useHistoryNav();
-  const { breakAtPeriod } = useDisplayPreferences();
-  const [fullText, setFullText] = useState(false);
-  const expanded = currentId === item.id;
+  const { view } = useHistoryNav();
   const actionError = actionErrors.get(item.id);
   const fileName = basename(item.sourceFileName);
   // A custom title (set via the rename pencil below) takes over the
@@ -164,26 +128,7 @@ export function HistoryRow({
   const [renaming, setRenaming] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [renameSaving, setRenameSaving] = useState(false);
-  const {
-    notes,
-    failures: noteFailures,
-    add: addNote,
-    update: updateNote,
-    remove: removeNote,
-    retry: retryNote,
-    discard: discardNote,
-  } = useTranscriptNotes(item.id, item.noteCount);
-
-  const handleView = () => {
-    if (expanded) {
-      close();
-      return;
-    }
-    view(item.id);
-    if (item.transcriptText) {
-      setSelection({ fileName: displayName, text: item.transcriptText, format: "txt" });
-    }
-  };
+  const handleView = () => view(item.id);
 
   // confirm()/pickSavePath()/exportTranscript()/copyToClipboard() can all
   // throw (a denied capability, a closed dialog on an unexpected monitor/
@@ -267,15 +212,12 @@ export function HistoryRow({
   const handleCopyWithNotes = async () => {
     if (!item.transcriptText) return;
     try {
+      const notes = await listNotes(item.id);
       await copyToClipboard(formatWithNotes(item.transcriptText, notes, t("notesFooterHeading")));
     } catch (err) {
       reportActionError(item.id, errorMessage(err));
       throw err;
     }
-  };
-
-  const handleLinkToDictionary = async (word: string, replacement: string) => {
-    await addDictionaryEntry(word, replacement);
   };
 
   return (
@@ -319,39 +261,15 @@ export function HistoryRow({
         </div>
         <div className="row-meta">{item.startedAt.toLocaleString()}</div>
         {actionError && <div className="row-meta fail-reason">{actionError}</div>}
-        {expanded && item.transcriptText && (
-          <>
-            <AnnotatedTranscript
-              text={item.transcriptText}
-              notes={notes}
-              noteFailures={noteFailures}
-              breakAtPeriod={breakAtPeriod}
-              className={`row-preview${fullText ? " row-preview-full" : ""}`}
-              onAddNote={addNote}
-              onUpdateNote={updateNote}
-              onDeleteNote={removeNote}
-              onRetryNote={retryNote}
-              onDiscardNote={discardNote}
-              onLinkToDictionary={handleLinkToDictionary}
-            />
-            <button
-              type="button"
-              className="btn-link row-preview-toggle"
-              onClick={() => setFullText((v) => !v)}
-            >
-              {fullText ? t("showLess") : t("showFullText")}
-            </button>
-          </>
-        )}
       </div>
       {item.transcriptText && (
         <button type="button" className="row-action btn-link" onClick={handleView}>
-          {expanded ? t("close") : t("view")}
+          {t("view")}
         </button>
       )}
       {item.transcriptText && (
         <CopyMenu
-          hasNotes={notes.length > 0}
+          hasNotes={item.noteCount > 0}
           onCopy={handleCopy}
           onCopyWithNotes={handleCopyWithNotes}
           copyLabel={t("copyTranscript")}

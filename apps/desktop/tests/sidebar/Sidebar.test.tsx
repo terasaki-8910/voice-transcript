@@ -12,8 +12,8 @@ import { VoiceInputSettingsProvider } from "../../src/features/preferences/Voice
 import { QueueProvider, useQueue } from "../../src/features/queue/QueueContext";
 import { RecordingProvider } from "../../src/features/recording/RecordingContext";
 import { HistoryProvider, useHistory } from "../../src/features/history/HistoryContext";
-import { HistoryNavProvider } from "../../src/features/history/HistoryNavContext";
-import { NavProvider } from "../../src/features/nav/NavContext";
+import { HistoryNavProvider, useHistoryNav } from "../../src/features/history/HistoryNavContext";
+import { NavProvider, useNav } from "../../src/features/nav/NavContext";
 import { Sidebar } from "../../src/features/sidebar/Sidebar";
 
 const open = vi.fn();
@@ -32,10 +32,15 @@ function setWindowWidth(width: number) {
 function StateProbe() {
   const { items } = useQueue();
   const { searchQuery } = useHistory();
+  const { queueReaderId, openQueueReader } = useNav();
+  const { currentId, view } = useHistoryNav();
   return (
     <div>
       <p data-testid="queue-count">{items.length}</p>
       <p data-testid="search-query">{searchQuery}</p>
+      <p data-testid="queue-reader">{queueReaderId ?? "none"}</p>
+      <p data-testid="history-reader">{currentId ?? "none"}</p>
+      <button type="button" onClick={() => { openQueueReader("queue-1"); view(1); }}>open-readers</button>
     </div>
   );
 }
@@ -87,6 +92,18 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: "Queue" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("button", { name: "History" }).getAttribute("aria-current")).toBeNull();
     expect(screen.getByRole("button", { name: "Preferences" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("Queue and History navigation close both readers", () => {
+    renderSidebar();
+    fireEvent.click(screen.getByText("open-readers"));
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(screen.getByTestId("queue-reader").textContent).toBe("none");
+    expect(screen.getByTestId("history-reader").textContent).toBe("none");
+    fireEvent.click(screen.getByText("open-readers"));
+    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
+    expect(screen.getByTestId("queue-reader").textContent).toBe("none");
+    expect(screen.getByTestId("history-reader").textContent).toBe("none");
   });
 
   it("clicking Preferences calls onOpenPreferences without touching Queue/History nav state", () => {

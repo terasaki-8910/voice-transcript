@@ -28,6 +28,7 @@ export interface QueueItem {
   status: QueueItemStatus;
   origin?: QueueItemOrigin;
   result?: TranscribeResponse;
+  noteCount?: number;
   error?: string;
   // Only while status is "transcribing" -- cleared once it finishes either way.
   progress?: QueueProgress;
@@ -44,6 +45,7 @@ interface QueueContextValue {
   // 2026-07-14: a queue with no way to clear finished items just grows
   // forever until restart.
   remove: (id: string) => void;
+  setNoteCount: (itemId: string, count: number) => void;
 }
 
 const QueueContext = createContext<QueueContextValue | null>(null);
@@ -131,6 +133,10 @@ export function QueueProvider({
     setItems((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const setNoteCount = (itemId: string, count: number) => {
+    setItems((prev) => prev.map((item) => item.id === itemId ? { ...item, noteCount: count } : item));
+  };
+
   useEffect(() => {
     if (processingRef.current) return;
     const next = items.find((item) => item.status === "queued");
@@ -165,7 +171,7 @@ export function QueueProvider({
       });
   }, [items, transcribeFn, model, autoDetectLanguage, language, trimSilence]);
 
-  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retry, remove }), [items]);
+  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retry, remove, setNoteCount }), [items]);
 
   return <QueueContext.Provider value={value}>{children}</QueueContext.Provider>;
 }

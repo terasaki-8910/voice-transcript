@@ -60,6 +60,7 @@ interface HistoryContextValue {
   // same per-row error slot, instead of that becoming an unhandled
   // rejection with no visible feedback.
   reportActionError: (id: number, message: string) => void;
+  setNoteCount: (id: number, count: number) => void;
 }
 
 const HistoryContext = createContext<HistoryContextValue | null>(null);
@@ -216,6 +217,10 @@ export function HistoryProvider({
     setActionErrors((prev) => new Map(prev).set(id, message));
   };
 
+  const setNoteCount = (id: number, count: number) => {
+    setItems((prev) => prev.map((item) => item.id === id ? { ...item, noteCount: count } : item));
+  };
+
   return (
     <HistoryContext.Provider
       value={{
@@ -233,6 +238,7 @@ export function HistoryProvider({
         remove,
         rename,
         reportActionError,
+        setNoteCount,
       }}
     >
       {children}

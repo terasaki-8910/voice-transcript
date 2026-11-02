@@ -3,7 +3,7 @@
 // selecting a long passage near the bottom/edge of the window used to push
 // the popover (and its textarea) off-screen entirely, with no way to reach
 // it. position: fixed is used deliberately (not absolute): the anchor can
-// sit inside .row-preview, which clips overflow while collapsed -- fixed
+// sit inside a scrolling reader -- fixed
 // positioning is the one placement that escapes that clip since it's
 // relative to the viewport, not any scrolling ancestor.
 import { useLayoutEffect } from "react";

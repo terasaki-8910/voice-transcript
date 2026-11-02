@@ -16,14 +16,14 @@ import { I18nProvider } from "../../src/i18n/I18nContext";
 import { ThemeProvider } from "../../src/theme/ThemeContext";
 import { DisplayPreferencesProvider } from "../../src/features/preferences/DisplayPreferencesContext";
 import { VoiceInputSettingsProvider } from "../../src/features/preferences/VoiceInputSettingsContext";
-import { QueueProvider } from "../../src/features/queue/QueueContext";
+import { QueueProvider, useQueue } from "../../src/features/queue/QueueContext";
 import { RecordingProvider } from "../../src/features/recording/RecordingContext";
 import { HistoryProvider } from "../../src/features/history/HistoryContext";
 import { HistoryNavProvider } from "../../src/features/history/HistoryNavContext";
 import { NavProvider } from "../../src/features/nav/NavContext";
 import { SelectionProvider } from "../../src/features/selection/SelectionContext";
 import { AppLayout } from "../../src/features/layout/AppLayout";
-import type { RecordingResult, StartRecordingOptions, TranscribeRequest, TranscribeResponse } from "../../src/lib/tauri";
+import type { HistoryEntry, RecordingResult, StartRecordingOptions, TranscribeRequest, TranscribeResponse } from "../../src/lib/tauri";
 
 const onDragDropEvent = vi.fn(() => Promise.resolve(() => {}));
 vi.mock("@tauri-apps/api/webview", () => ({
@@ -46,6 +46,11 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 
+function QueueProbe() {
+  const { items, remove } = useQueue();
+  return <button type="button" onClick={() => items[0] && remove(items[0].id)}>remove-first</button>;
+}
+
 function renderView(
   transcribeFn: (request: TranscribeRequest) => Promise<TranscribeResponse> = () =>
     Promise.resolve({ text: "", rendered: "" }),
@@ -53,6 +58,7 @@ function renderView(
     startRecordingFn?: (options: StartRecordingOptions) => Promise<void>;
     stopRecordingFn?: () => Promise<RecordingResult>;
   } = {},
+  listHistoryFn: () => Promise<HistoryEntry[]> = async () => [],
 ) {
   return render(
     <I18nProvider>
@@ -64,8 +70,9 @@ function renderView(
                 <SelectionProvider>
                   <QueueProvider transcribeFn={transcribeFn}>
                     <RecordingProvider {...recordingFns}>
-                      <HistoryProvider listHistoryFn={async () => []}>
+                      <HistoryProvider listHistoryFn={listHistoryFn}>
                         <AppLayout preferencesOpen={false} onOpenPreferences={() => {}} onOpenSearch={() => {}} />
+                        <QueueProbe />
                       </HistoryProvider>
                     </RecordingProvider>
                   </QueueProvider>
@@ -105,6 +112,53 @@ describe("QueueView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Queue" }));
     expect(screen.getByText("No files yet")).toBeDefined();
+  });
+
+  it("opening a queue transcript hides the mounted list and closing restores its scroll", async () => {
+    open.mockResolvedValue(["/audio/a.m4a"]);
+    renderView(async () => ({ text: "hello world", rendered: "hello world", id: 4 }));
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "View" })).toBeDefined());
+    const list = document.querySelector("main.queue") as HTMLElement;
+    list.scrollTop = 80;
+    const row = list.querySelector(".row");
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    expect(list.hidden).toBe(true);
+    expect(list.querySelector(".row")).toBe(row);
+    expect(screen.getByRole("main", { name: "a.m4a" }).textContent).toContain("hello world");
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    expect(list.hidden).toBe(false);
+    expect(list.scrollTop).toBe(80);
+  });
+
+  it("History View opens the same reader and returns to its mounted list", async () => {
+    const entry: HistoryEntry = {
+      id: 7, sourceFileName: "/audio/history.m4a", startedAt: new Date("2026-07-13T00:00:00Z"),
+      model: "whisper-large-v3-turbo", formats: ["txt"], status: "success",
+      transcriptText: "history text", noteCount: 0,
+    };
+    renderView(undefined, {}, async () => [entry]);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "View" })).toBeDefined());
+    const list = document.querySelector("main.queue") as HTMLElement;
+    const row = list.querySelector(".row");
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    expect(list.hidden).toBe(true);
+    expect(screen.getByRole("main", { name: "history.m4a" }).textContent).toContain("history text");
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    expect(list.hidden).toBe(false);
+    expect(list.querySelector(".row")).toBe(row);
+  });
+
+  it("falls back to the queue list if its open item disappears", async () => {
+    open.mockResolvedValue(["/audio/a.m4a"]);
+    renderView(async () => ({ text: "hello world", rendered: "hello world", id: 4 }));
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "View" })).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    fireEvent.click(screen.getByText("remove-first"));
+    expect((document.querySelector("main.queue") as HTMLElement).hidden).toBe(false);
+    expect(screen.queryByRole("main", { name: "a.m4a" })).toBeNull();
   });
 
   it("Add files picks paths via the native dialog and queues them", async () => {

@@ -1,0 +1,67 @@
+.reader {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--color-paper);
+}
+
+.reader:focus {
+  outline: none;
+}
+
+.reader-top {
+  position: sticky;
+  top: 0;
+  background: var(--color-paper);
+  z-index: 1;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.reader-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-5);
+}
+
+.reader-title {
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-meta {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+.reader-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.reader-text {
+  max-width: 42em;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5) var(--space-7);
+  font-size: calc(var(--text-md) * var(--transcript-scale, 1));
+  line-height: 1.8;
+  white-space: pre-wrap;
+  color: var(--color-ink);
+}
+
+@media (max-width: 559px) {
+  .reader-meta {
+    display: none;
+  }
+}

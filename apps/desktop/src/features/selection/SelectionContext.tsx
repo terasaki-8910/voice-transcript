@@ -1,8 +1,8 @@
 // F21 (native-menu). ACCEPTANCE G8's "Export" menu item needs some notion
-// of "the current transcript" -- this tracks whichever row (Queue or
-// History) was last expanded via "View", so Export always has something
+// of "the current transcript" -- this tracks whichever transcript (Queue or
+// History) was last opened in the reader, so Export always has something
 // concrete to act on without a separate selection UI. `format` is
-// currently always "txt": neither QueueRow's result nor HistoryRow's
+// currently always "txt": neither a queue result nor History's
 // stored transcriptText carry a pre-rendered srt/vtt/json string (only the
 // plain text), and the GUI doesn't expose format selection yet either (F17
 // hardcodes "txt" for every queued transcription) -- re-rendering other

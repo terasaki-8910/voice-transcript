@@ -141,6 +141,13 @@ integration acceptance.
   through 80-200% or resets it, the native View menu does the same, and the size
   survives a restart; other text keeps its size (`DisplayPreferencesContext.test.tsx`,
   `useTranscriptTextShortcuts.test.tsx`, `useMenuEvents.test.tsx`).
+- **G16** — "View" opens a transcript in the reading view in place of the list,
+  from Queue and History; back, Escape (unless a popover, menu or dialog is open,
+  or focus is in a field), and the sidebar's Queue and History items return to the
+  list with its scroll position and selection intact; a row's "copy with notes"
+  fetches notes on click; the note count reported back to the list never reads 0
+  before notes have loaded (`TranscriptReader.test.tsx`, `QueueView.test.tsx`,
+  `Sidebar.test.tsx`, `QueueRow.test.tsx`, `HistoryView.test.tsx`).
 
 ## H. Transcription history (Postgres)
 - **H1** — Every completed run (CLI or GUI) writes one history record:

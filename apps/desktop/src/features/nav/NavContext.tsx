@@ -9,6 +9,9 @@ export type Tab = "queue" | "history";
 
 interface NavContextValue {
   activeTab: Tab;
+  queueReaderId: string | null;
+  openQueueReader: (id: string) => void;
+  closeQueueReader: () => void;
   setActiveTab: (tab: Tab) => void;
 }
 
@@ -16,7 +19,8 @@ const NavContext = createContext<NavContextValue | null>(null);
 
 export function NavProvider({ children }: { children: ReactNode }) {
   const [activeTab, setActiveTab] = useState<Tab>("queue");
-  return <NavContext.Provider value={{ activeTab, setActiveTab }}>{children}</NavContext.Provider>;
+  const [queueReaderId, setQueueReaderId] = useState<string | null>(null);
+  return <NavContext.Provider value={{ activeTab, setActiveTab, queueReaderId, openQueueReader: setQueueReaderId, closeQueueReader: () => setQueueReaderId(null) }}>{children}</NavContext.Provider>;
 }
 
 export function useNav(): NavContextValue {
