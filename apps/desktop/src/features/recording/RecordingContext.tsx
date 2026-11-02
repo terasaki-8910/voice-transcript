@@ -117,9 +117,11 @@ export function RecordingProvider({
   }, []);
 
   useEffect(() => {
-    if (status !== "recording") return;
+    // appliedSource is empty once stop() has begun: this effect can still flush
+    // after that, and a switch then would fail with "No recording in progress".
+    if (status !== "recording" || !appliedSource.current) return;
     const wanted: RecordingSourceOptions = { source: audioSource, deviceId: micDeviceId, outputDeviceId };
-    if (appliedSource.current && sameSource(appliedSource.current, wanted)) return;
+    if (sameSource(appliedSource.current, wanted)) return;
     setRecordingSourceFn(wanted).then(
       () => {
         appliedSource.current = wanted;
