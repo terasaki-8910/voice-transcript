@@ -36,9 +36,9 @@ export async function addNote(db: Db, input: NewTranscriptNote): Promise<Transcr
   return row;
 }
 
-// Only the note's own text is updatable -- startOffset/endOffset/quotedText
-// are the anchor and never change after creation (see schema.ts's comment
-// on transcriptNotes).
+// Only the note's own text is updatable through updateNote -- the anchor
+// fields change only in a transcript deletion or restore transaction (see
+// schema.ts's comment on transcriptNotes).
 export async function updateNote(db: Db, id: number, note: string): Promise<TranscriptNoteRecord | undefined> {
   const [row] = await db
     .update(transcriptNotes)

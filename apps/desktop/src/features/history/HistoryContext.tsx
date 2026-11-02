@@ -61,6 +61,7 @@ interface HistoryContextValue {
   // rejection with no visible feedback.
   reportActionError: (id: number, message: string) => void;
   setNoteCount: (id: number, count: number) => void;
+  setTranscriptText: (id: number, text: string) => void;
 }
 
 const HistoryContext = createContext<HistoryContextValue | null>(null);
@@ -221,6 +222,10 @@ export function HistoryProvider({
     setItems((prev) => prev.map((item) => item.id === id ? { ...item, noteCount: count } : item));
   };
 
+  const setTranscriptText = (id: number, text: string) => {
+    setItems((prev) => prev.map((item) => item.id === id ? { ...item, transcriptText: text } : item));
+  };
+
   return (
     <HistoryContext.Provider
       value={{
@@ -239,6 +244,7 @@ export function HistoryProvider({
         rename,
         reportActionError,
         setNoteCount,
+        setTranscriptText,
       }}
     >
       {children}

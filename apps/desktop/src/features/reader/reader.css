@@ -24,6 +24,10 @@
   padding: var(--space-2) var(--space-5);
 }
 
+.reader-top .fail-reason {
+  padding: 0 var(--space-5) var(--space-2);
+}
+
 .reader-title {
   font-family: var(--font-ui);
   font-size: var(--text-base);
@@ -64,4 +68,20 @@
   .reader-meta {
     display: none;
   }
+}
+
+.reader-undo {
+  position: sticky;
+  bottom: var(--space-4);
+  width: fit-content;
+  margin: 0 auto var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
 }

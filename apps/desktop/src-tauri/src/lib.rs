@@ -118,6 +118,8 @@ pub fn run() {
             commands::import_dictionary_file,
             commands::list_notes,
             commands::add_note,
+            commands::delete_transcript_range,
+            commands::restore_transcript_range,
             commands::update_note,
             commands::delete_note,
             recording::list_input_devices,

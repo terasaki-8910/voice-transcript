@@ -13,6 +13,7 @@ import { AnnotatedTranscript } from "../notes/AnnotatedTranscript";
 import { CopyMenu } from "../notes/CopyMenu";
 import { formatWithNotes } from "../notes/notesFormat";
 import { useTranscriptNotes } from "../notes/useTranscriptNotes";
+import { useTranscriptEditor } from "../notes/useTranscriptEditor";
 import { RecordingBar } from "../recording/RecordingBar";
 import "./reader.css";
 
@@ -24,18 +25,28 @@ export interface TranscriptReaderProps {
   initialNoteCount: number;
   onClose: () => void;
   onNoteCountChange: (count: number) => void;
+  onTextChange: (text: string) => void;
 }
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function TranscriptReader({ title, meta, text, transcriptionId, initialNoteCount, onClose, onNoteCountChange }: TranscriptReaderProps) {
+export function TranscriptReader({ title, meta, text, transcriptionId, initialNoteCount, onClose, onNoteCountChange, onTextChange }: TranscriptReaderProps) {
   const { t } = useI18n();
   const { breakAtPeriod } = useDisplayPreferences();
   const { setSelection } = useSelection();
   const [knownNoteCount] = useState(initialNoteCount);
-  const { notes, loaded, failures, add, update, remove, retry, discard } = useTranscriptNotes(transcriptionId, knownNoteCount);
+  const { notes, replaceNotes, loaded, loadError, failures, add, update, remove, retry, discard } = useTranscriptNotes(transcriptionId, knownNoteCount);
+  const editor = useTranscriptEditor({ initialText: text, transcriptionId, notes, loaded, loadError, failures, replaceNotes, onTextChange });
+  const [undoNotice, setUndoNotice] = useState(0);
+  const editorRef = useRef(editor);
+  editorRef.current = editor;
+  const changeNote = <T extends unknown[]>(action: (...args: T) => void) => (...args: T) => {
+    editor.clearUndo();
+    setUndoNotice(0);
+    action(...args);
+  };
   const [actionError, setActionError] = useState<string>();
   const readerRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
@@ -44,8 +55,8 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
   onNoteCountChangeRef.current = onNoteCountChange;
 
   useEffect(() => {
-    setSelection({ fileName: title, text, format: "txt" });
-  }, [setSelection, title, text]);
+    setSelection({ fileName: title, text: editor.text, format: "txt" });
+  }, [setSelection, title, editor.text]);
 
   // Read during the first render: by the time an effect runs, the list has
   // already been hidden, which takes focus away from the row that opened this.
@@ -54,6 +65,16 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
   useEffect(() => {
     readerRef.current?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === "z" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
+        const target = event.target;
+        if (target instanceof Element && target.closest("input, textarea")) return;
+        if (editorRef.current.canUndo) {
+          event.preventDefault();
+          editorRef.current.undo();
+          setUndoNotice(0);
+        }
+        return;
+      }
       if (event.key !== "Escape") return;
       const target = event.target;
       if (target instanceof Element && target.closest("input, textarea, select")) return;
@@ -73,9 +94,35 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
     if (loaded) onNoteCountChangeRef.current(notes.length);
   }, [loaded, notes.length]);
 
+  // A failed write has already put the text back; there is nothing left to undo.
+  useEffect(() => {
+    if (editor.error) setUndoNotice(0);
+  }, [editor.error]);
+
+  useEffect(() => {
+    if (!undoNotice) return;
+    const timeout = window.setTimeout(() => setUndoNotice(0), 10_000);
+    return () => window.clearTimeout(timeout);
+  }, [undoNotice]);
+
+  const handleDeleteRange = (start: number, end: number) => {
+    editor.deleteRange(start, end);
+    setUndoNotice((value) => value + 1);
+  };
+
+  const handleCopyText = async (value: string) => {
+    try {
+      await copyToClipboard(value);
+      setActionError(undefined);
+    } catch (err) {
+      setActionError(errorMessage(err));
+      throw err;
+    }
+  };
+
   const handleCopy = async () => {
     try {
-      await copyToClipboard(text);
+      await handleCopyText(editor.text);
     } catch (err) {
       setActionError(errorMessage(err));
       throw err;
@@ -85,7 +132,7 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
   const handleCopyWithNotes = async () => {
     try {
       const currentNotes = loaded ? notes : transcriptionId === undefined ? [] : await listNotes(transcriptionId);
-      await copyToClipboard(formatWithNotes(text, currentNotes, t("notesFooterHeading")));
+      await copyToClipboard(formatWithNotes(editor.text, currentNotes, t("notesFooterHeading")));
     } catch (err) {
       setActionError(errorMessage(err));
       throw err;
@@ -96,7 +143,7 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
     try {
       const path = await pickSavePath(`${title}.txt`);
       if (!path) return;
-      await exportTranscript(path, text);
+      await exportTranscript(path, editor.text);
       setActionError(undefined);
     } catch (err) {
       setActionError(errorMessage(err));
@@ -128,20 +175,29 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
           </div>
         </div>
         {actionError && <div className="row-meta fail-reason">{actionError}</div>}
+        {editor.error && <div className="row-meta fail-reason">{t("textEditFailed")} {editor.error}</div>}
       </div>
       <AnnotatedTranscript
-        text={text}
+        text={editor.text}
         notes={notes}
+        canTakeNotes={transcriptionId !== undefined}
+        canDelete={editor.canDelete}
+        onCopyText={handleCopyText}
+        onDeleteRange={handleDeleteRange}
         noteFailures={failures}
         breakAtPeriod={breakAtPeriod}
         className="reader-text"
-        onAddNote={add}
-        onUpdateNote={update}
-        onDeleteNote={remove}
-        onRetryNote={retry}
-        onDiscardNote={discard}
+        onAddNote={changeNote(add)}
+        onUpdateNote={changeNote(update)}
+        onDeleteNote={changeNote(remove)}
+        onRetryNote={changeNote(retry)}
+        onDiscardNote={changeNote(discard)}
         onLinkToDictionary={async (word, replacement) => { await addDictionaryEntry(word, replacement); }}
       />
+      {undoNotice > 0 && <div className="reader-undo" role="status">
+        <span>{t("textDeleted")}</span>
+        <button type="button" className="btn-link" onClick={() => { editor.undo(); setUndoNotice(0); }}>{t("undo")}</button>
+      </div>}
     </main>
   );
 }

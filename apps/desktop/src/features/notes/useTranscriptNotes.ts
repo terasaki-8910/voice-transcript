@@ -35,6 +35,7 @@ export type NoteFailure =
 
 export interface UseTranscriptNotes {
   notes: TranscriptNote[];
+  replaceNotes: (notes: TranscriptNote[]) => void;
   loaded: boolean;
   loadError?: string;
   failures: Map<number, NoteFailure>;
@@ -200,5 +201,5 @@ export function useTranscriptNotes(transcriptionId: number | undefined, knownNot
     // already sitting in `notes` (re-inserted when the delete failed).
   };
 
-  return { notes, loaded, loadError, failures, add, update, remove, retry, discard };
+  return { notes, replaceNotes: setNotes, loaded, loadError, failures, add, update, remove, retry, discard };
 }

@@ -367,9 +367,8 @@ integration acceptance.
   break-at-period display setting (unit tests,
   `apps/desktop/tests/notes/textOffsets.test.ts`, including selections
   that span a `<br>` or a highlighted `<mark>`).
-- **L2** — The transcript body is never mutated by any note action:
-  `AnnotatedTranscript`'s props expose no way to change `text` at all (add/
-  update/delete only ever touch the separate `transcript_notes` table).
+- **L2** — The transcript body is never mutated by any note action: add/
+  update/delete only ever touch the separate `transcript_notes` table.
   Verified against a real Postgres instance, not just mocks: adding,
   reading, updating (anchor untouched, only `note` changes), and deleting
   notes, plus `ON DELETE CASCADE` removing a transcript's notes when the
@@ -451,6 +450,16 @@ integration acceptance.
   popoverPlacement.test.ts`'s pure placement cases and
   `AnnotatedTranscript.test.tsx`'s placement-wiring test). Line-clamp and
   max-height are otherwise verified visually, same as G6.
+- **L13** — Selecting transcript text opens nothing; right-clicking a selection
+  offers Copy, Add note, and Delete, with Add note and Delete disabled when they
+  cannot apply (`AnnotatedTranscript.test.tsx`).
+- **L14** — Delete removes the range from the stored text and adjusts notes and
+  segments in one transaction; undo reproduces text, notes (ids and timestamps
+  included), and segments exactly, for every position of a note relative to the
+  range; a stale request is refused (`packages/core/tests/transcriptEdit.test.ts`,
+  `sidecar.test.ts`, `useTranscriptEditor.test.tsx`). The SQL itself was checked once
+  on real Postgres inside a rolled-back transaction (2026-11-02), since these
+  tests do not connect to a database.
 
 ## M. Search
 - **M1** — `searchHistory()` matches a term against title, transcript body,

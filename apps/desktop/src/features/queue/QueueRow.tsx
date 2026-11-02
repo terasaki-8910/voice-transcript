@@ -124,7 +124,7 @@ export function QueueRow({ item }: { item: QueueItem }) {
         )}
         {exportError && <div className="row-meta fail-reason">{exportError}</div>}
       </div>
-      {item.status === "done" && !!item.result?.text && (
+      {item.status === "done" && item.result !== undefined && (
         <button type="button" className="row-action btn-link" onClick={() => openQueueReader(item.id)}>
           {t("view")}
         </button>

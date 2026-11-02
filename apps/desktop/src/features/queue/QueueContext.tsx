@@ -46,6 +46,7 @@ interface QueueContextValue {
   // forever until restart.
   remove: (id: string) => void;
   setNoteCount: (itemId: string, count: number) => void;
+  setResultText: (transcriptionId: number, text: string) => void;
 }
 
 const QueueContext = createContext<QueueContextValue | null>(null);
@@ -137,6 +138,10 @@ export function QueueProvider({
     setItems((prev) => prev.map((item) => item.id === itemId ? { ...item, noteCount: count } : item));
   };
 
+  const setResultText = (transcriptionId: number, text: string) => {
+    setItems((prev) => prev.map((item) => item.result?.id === transcriptionId ? { ...item, result: { ...item.result, text } } : item));
+  };
+
   useEffect(() => {
     if (processingRef.current) return;
     const next = items.find((item) => item.status === "queued");
@@ -171,7 +176,7 @@ export function QueueProvider({
       });
   }, [items, transcribeFn, model, autoDetectLanguage, language, trimSilence]);
 
-  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retry, remove, setNoteCount }), [items]);
+  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retry, remove, setNoteCount, setResultText }), [items]);
 
   return <QueueContext.Provider value={value}>{children}</QueueContext.Provider>;
 }

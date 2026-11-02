@@ -14,6 +14,7 @@
 // current `notes` prop, so a background success/failure that lands while
 // a DIFFERENT note is now open just naturally has nothing to clobber.
 import { useEffect, useRef, useState } from "react";
+import { FiCopy, FiMessageSquare, FiTrash2 } from "react-icons/fi";
 import type { KeyboardEvent, ReactNode } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n/I18nContext";
@@ -46,6 +47,10 @@ export interface AnnotatedTranscriptProps {
   noteFailures: Map<number, NoteFailure>;
   breakAtPeriod: boolean;
   className?: string;
+  canTakeNotes: boolean;
+  canDelete: boolean;
+  onCopyText: (text: string) => Promise<void>;
+  onDeleteRange: (start: number, end: number) => void;
   onAddNote: (startOffset: number, endOffset: number, quotedText: string, note: string) => void;
   onUpdateNote: (id: number, note: string) => void;
   onDeleteNote: (id: number) => void;
@@ -60,6 +65,10 @@ export function AnnotatedTranscript({
   noteFailures,
   breakAtPeriod,
   className,
+  canTakeNotes,
+  canDelete,
+  onCopyText,
+  onDeleteRange,
   onAddNote,
   onUpdateNote,
   onDeleteNote,
@@ -71,6 +80,9 @@ export function AnnotatedTranscript({
   const containerRef = useRef<HTMLParagraphElement>(null);
   const newPopoverRef = useRef<HTMLDivElement>(null);
   const openPopoverRef = useRef<HTMLDivElement>(null);
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  const newTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [context, setContext] = useState<PendingSelection | null>(null);
 
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const [draft, setDraft] = useState("");
@@ -97,6 +109,16 @@ export function AnnotatedTranscript({
 
   useClampedPopoverPosition(newPopoverRef, pending?.rect);
   useClampedPopoverPosition(openPopoverRef, open?.rect);
+  useClampedPopoverPosition(contextMenuRef, context?.rect);
+
+  useEffect(() => { if (pending) newTextareaRef.current?.focus(); }, [pending]);
+  useEffect(() => { if (context) contextMenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, [context]);
+  useEffect(() => {
+    if (!context) return;
+    const close = () => setContext(null);
+    window.addEventListener("scroll", close, true);
+    return () => window.removeEventListener("scroll", close, true);
+  }, [context]);
 
   const openNote = open ? notes.find((n) => n.id === open.noteId) : undefined;
   const openFailure = open ? noteFailures.get(open.noteId) : undefined;
@@ -106,27 +128,19 @@ export function AnnotatedTranscript({
   const suggestedReplacement = openNote ? openNote.note.split("\n")[0].trim() : "";
   const replacementToLink = linkReplacement.trim() || suggestedReplacement;
 
-  // A drag-selection finishing anywhere on the page might end outside this
-  // exact element (the mouseup fires on whatever's under the cursor), so
-  // this listens on the document rather than the container -- same reason
-  // DeleteMenu's outside-click listener is document-level.
-  useEffect(() => {
-    const handleMouseUp = () => {
-      const container = containerRef.current;
-      if (!container) return;
-      const range = getSelectionOffsets(container);
-      if (!range) return;
-      const sel = window.getSelection();
-      const rect = sel?.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
-      if (!rect) return;
-      dismissOpen();
-      setAddError(undefined);
-      setDraft("");
-      setPending({ start: range.start, end: range.end, quotedText: text.slice(range.start, range.end), rect });
-    };
-    document.addEventListener("mouseup", handleMouseUp);
-    return () => document.removeEventListener("mouseup", handleMouseUp);
-  }, [text]);
+  // Selection stays inert until the user opens the transcript's context
+  // menu. The pointer rectangle anchors that menu without changing the
+  // selected text or opening the note editor.
+  const handleContextMenu = (event: React.MouseEvent<HTMLParagraphElement>) => {
+    event.preventDefault();
+    const container = containerRef.current;
+    const range = container ? getSelectionOffsets(container) : null;
+    setContext(null);
+    if (!range) return;
+    dismissOpen();
+    setContext({ start: range.start, end: range.end, quotedText: text.slice(range.start, range.end),
+      rect: new DOMRect(event.clientX, event.clientY, 0, 0) });
+  };
 
   const dismissPending = () => {
     setPending(null);
@@ -142,6 +156,7 @@ export function AnnotatedTranscript({
   };
 
   useDismissOnOutsideClick(pending !== null, dismissPending, newPopoverRef);
+  useDismissOnOutsideClick(context !== null, () => setContext(null), contextMenuRef);
   useDismissOnOutsideClick(open !== null, dismissOpen, openPopoverRef, editing ? () => setEditing(false) : undefined);
 
   const handleSaveNew = () => {
@@ -206,6 +221,7 @@ export function AnnotatedTranscript({
       key={key}
       className={noteFailures.has(noteId) ? "transcript-note transcript-note-failed" : "transcript-note"}
       onClick={(e) => {
+        if (!window.getSelection()?.isCollapsed) return;
         setPending(null);
         setEditing(false);
         setLinkReplacement("");
@@ -221,15 +237,38 @@ export function AnnotatedTranscript({
 
   return (
     <>
-      <p ref={containerRef} className={className}>
+      <p ref={containerRef} className={className} onContextMenu={handleContextMenu}>
         {renderAnnotatedText(text, notes, { breakAtPeriod, renderNote })}
       </p>
+
+      {context && (
+        <div ref={contextMenuRef} className="menu text-context-menu" role="menu" style={{ visibility: "hidden" }} onMouseDown={(event) => event.preventDefault()}>
+          <button type="button" className="menu-item" role="menuitem" onClick={() => {
+            setContext(null);
+            void onCopyText(context.quotedText).catch(() => {});
+          }}><FiCopy aria-hidden="true" />{t("copySelection")}</button>
+          <button type="button" className="menu-item" role="menuitem"
+            disabled={!canTakeNotes || notes.some((note) => context.start < note.endOffset && note.startOffset < context.end)}
+            onClick={() => {
+              setPending(context);
+              setContext(null);
+              setAddError(undefined);
+              setDraft("");
+            }}><FiMessageSquare aria-hidden="true" />{t("addNote")}</button>
+          <button type="button" className="menu-item menu-item-danger" role="menuitem" disabled={!canDelete}
+            onClick={() => {
+              setContext(null);
+              onDeleteRange(context.start, context.end);
+              window.getSelection()?.removeAllRanges();
+            }}><FiTrash2 aria-hidden="true" />{t("deleteSelection")}</button>
+        </div>
+      )}
 
       {pending && (
         <div ref={newPopoverRef} className="note-popover" style={{ visibility: "hidden" }}>
           <p className="note-popover-quote">"{pending.quotedText}"</p>
           <textarea
-            autoFocus
+            ref={newTextareaRef}
             className="note-popover-textarea"
             placeholder={t("notePlaceholder")}
             value={draft}

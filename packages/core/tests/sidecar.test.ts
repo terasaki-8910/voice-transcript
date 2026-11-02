@@ -25,6 +25,8 @@ import {
   handleAddNote,
   handleUpdateNote,
   handleDeleteNote,
+  handleDeleteTranscriptRange,
+  handleRestoreTranscriptRange,
   parseDictionaryImport,
   errorMessage,
   main,
@@ -664,5 +666,27 @@ describe("errorMessage", () => {
       "GROQ_API_KEY environment variable is not set.",
     );
     expect(errorMessage("plain string")).toBe("plain string");
+  });
+});
+
+
+describe("transcript edit sidecar handlers", () => {
+  it("passes delete and restore requests through injected writers", async () => {
+    const undo = { start: 1, removedText: "b", resultLength: 2, notes: [], segments: [] };
+    const deleted = { transcriptText: "ac", notes: [], undo };
+    const restored = { transcriptText: "abc", notes: [] };
+    const deleteTranscriptRange = vi.fn(async () => deleted);
+    const restoreTranscriptRange = vi.fn(async () => restored);
+    const request = { id: 7, startOffset: 1, endOffset: 2, expectedLength: 3, head: "b", tail: "b" };
+    await expect(handleDeleteTranscriptRange(request, { deleteTranscriptRange })).resolves.toEqual(deleted);
+    await expect(handleRestoreTranscriptRange({ id: 7, undo }, { restoreTranscriptRange })).resolves.toEqual(restored);
+    expect(deleteTranscriptRange).toHaveBeenCalledWith(request);
+    expect(restoreTranscriptRange).toHaveBeenCalledWith({ id: 7, undo });
+  });
+
+  it("requires a database when no writer was injected", async () => {
+    vi.stubEnv("DATABASE_URL", "");
+    await expect(handleDeleteTranscriptRange({ id: 1, startOffset: 0, endOffset: 1, expectedLength: 1, head: "x", tail: "x" })).rejects.toThrow("DATABASE_URL not set");
+    await expect(handleRestoreTranscriptRange({ id: 1, undo: { start: 0, removedText: "x", resultLength: 0, notes: [], segments: [] } })).rejects.toThrow("DATABASE_URL not set");
   });
 });

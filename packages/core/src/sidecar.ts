@@ -42,6 +42,9 @@ import { applyDictionary } from "./dictionary.js";
 import type { DictionaryEntry } from "./dictionary.js";
 import { listNotes, addNote, updateNote, deleteNote } from "./db/notes.js";
 import type { TranscriptNoteRecord, NewTranscriptNote } from "./db/notes.js";
+import { deleteTranscriptRange, restoreTranscriptRange } from "./db/transcriptEdits.js";
+import type { DeleteTranscriptRangeInput } from "./db/transcriptEdits.js";
+import type { DeletionUndo } from "./transcriptEdit.js";
 import { ensureSchema, defaultMigrationsFolder } from "./db/migrate.js";
 import type { HistoryRecordInput, HistoryRecord, HistorySearchResult } from "./db/history.js";
 import type { OutputFormat } from "./types.js";
@@ -170,6 +173,8 @@ export interface SidecarDeps {
   addNote?: (input: NewTranscriptNote) => Promise<TranscriptNoteRecord>;
   updateNote?: (id: number, note: string) => Promise<TranscriptNoteRecord | undefined>;
   deleteNote?: (id: number) => Promise<void>;
+  deleteTranscriptRange?: (input: DeleteTranscriptRangeInput) => ReturnType<typeof deleteTranscriptRange>;
+  restoreTranscriptRange?: (input: { id: number; undo: DeletionUndo }) => ReturnType<typeof restoreTranscriptRange>;
   testConnection?: () => Promise<{ connected: boolean; error?: string }>;
 }
 
@@ -523,6 +528,28 @@ export async function handleDeleteNote(
   return { id: args.id };
 }
 
+export async function handleDeleteTranscriptRange(
+  args: DeleteTranscriptRangeInput,
+  deps: SidecarDeps = {},
+): ReturnType<typeof deleteTranscriptRange> {
+  if (deps.deleteTranscriptRange) return deps.deleteTranscriptRange(args);
+  const db = createDb();
+  if (!db) throw new Error("DATABASE_URL not set; cannot delete transcript text.");
+  await ensureSchema(db, migrationsFolder(process.env));
+  return deleteTranscriptRange(db, args);
+}
+
+export async function handleRestoreTranscriptRange(
+  args: { id: number; undo: DeletionUndo },
+  deps: SidecarDeps = {},
+): ReturnType<typeof restoreTranscriptRange> {
+  if (deps.restoreTranscriptRange) return deps.restoreTranscriptRange(args);
+  const db = createDb();
+  if (!db) throw new Error("DATABASE_URL not set; cannot restore transcript text.");
+  await ensureSchema(db, migrationsFolder(process.env));
+  return restoreTranscriptRange(db, args);
+}
+
 // Parses argv[3] as raw JSON text (Rust reads a user-picked file and hands
 // its contents straight through -- see commands.rs's import_dictionary_file)
 // and upserts by word. Accepts both an Amical export and this app's own
@@ -622,6 +649,16 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       case "delete-note": {
         const args = JSON.parse(argJson ?? "{}") as { id: number };
         data = await handleDeleteNote(args);
+        break;
+      }
+      case "delete-transcript-range": {
+        const args = JSON.parse(argJson ?? "{}") as DeleteTranscriptRangeInput;
+        data = await handleDeleteTranscriptRange(args);
+        break;
+      }
+      case "restore-transcript-range": {
+        const args = JSON.parse(argJson ?? "{}") as { id: number; undo: DeletionUndo };
+        data = await handleRestoreTranscriptRange(args);
         break;
       }
       case "test-connection":
