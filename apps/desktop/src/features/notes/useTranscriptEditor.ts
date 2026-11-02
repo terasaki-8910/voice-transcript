@@ -33,6 +33,13 @@ const activeEditors = new Map<number, {
   bump: () => void;
 }>();
 
+// A new transcript invalidates every undo record anchored to its old text.
+export function clearTranscriptUndo(id: number): void {
+  stacks.delete(id);
+  pendingEntries.delete(id);
+  chains.delete(id);
+}
+
 export function resetTranscriptEditorForTests(): void {
   stacks.clear();
   chains.clear();

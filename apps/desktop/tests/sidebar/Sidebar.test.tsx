@@ -8,7 +8,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../src/i18n/I18nContext";
 import { ThemeProvider } from "../../src/theme/ThemeContext";
-import { VoiceInputSettingsProvider } from "../../src/features/preferences/VoiceInputSettingsContext";
+import { VoiceInputSettingsProvider, useVoiceInputSettings } from "../../src/features/preferences/VoiceInputSettingsContext";
 import { QueueProvider, useQueue } from "../../src/features/queue/QueueContext";
 import { RecordingProvider } from "../../src/features/recording/RecordingContext";
 import { HistoryProvider, useHistory } from "../../src/features/history/HistoryContext";
@@ -34,12 +34,14 @@ function StateProbe() {
   const { searchQuery } = useHistory();
   const { queueReaderId, openQueueReader } = useNav();
   const { currentId, view } = useHistoryNav();
+  const { autoDetectLanguage, language } = useVoiceInputSettings();
   return (
     <div>
       <p data-testid="queue-count">{items.length}</p>
       <p data-testid="search-query">{searchQuery}</p>
       <p data-testid="queue-reader">{queueReaderId ?? "none"}</p>
       <p data-testid="history-reader">{currentId ?? "none"}</p>
+      <p data-testid="transcription-language">{autoDetectLanguage ? "auto" : language}</p>
       <button type="button" onClick={() => { openQueueReader("queue-1"); view(1); }}>open-readers</button>
     </div>
   );
@@ -92,6 +94,17 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: "Queue" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("button", { name: "History" }).getAttribute("aria-current")).toBeNull();
     expect(screen.getByRole("button", { name: "Preferences" }).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("switches the shared transcription language to a code and back to auto", () => {
+    localStorage.clear();
+    renderSidebar();
+    const select = screen.getByRole("combobox", { name: "Language" });
+    expect(select).toHaveProperty("value", "auto");
+    fireEvent.change(select, { target: { value: "en" } });
+    expect(screen.getByTestId("transcription-language").textContent).toBe("en");
+    fireEvent.change(select, { target: { value: "auto" } });
+    expect(screen.getByTestId("transcription-language").textContent).toBe("auto");
   });
 
   it("Queue and History navigation close both readers", () => {

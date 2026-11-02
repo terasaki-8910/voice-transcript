@@ -61,14 +61,17 @@ export interface VoiceInputSettings {
   audioSource: AudioSource;
   micDeviceId?: string;
   outputDeviceId?: string;
-  // Whether a finished recording's audio is auto-trashed once its
-  // transcription succeeds (AppShell in App.tsx). Read by App.tsx, not by
-  // anything recording-time -- doesn't affect capture itself, just what
-  // happens to the file afterward. Default true (2026-09-30, user-
-  // reported: keeping every recording's audio around indefinitely was
-  // "wasteful") -- only ever applies to app-recorded audio, never to an
-  // uploaded file, which is the user's own pre-existing file.
-  autoTrashRecordings: boolean;
+  // How long a finished recording's audio is kept once its transcription
+  // succeeds (AppShell in App.tsx). Read by App.tsx, not by anything
+  // recording-time -- doesn't affect capture itself, just what happens to
+  // the file afterward. Default 7 days (2026-11-02): transcribing again in
+  // another language needs the audio, which trashing right after success
+  // (the default since 2026-09-30, user-reported: keeping every recording's
+  // audio around indefinitely was "wasteful") made impossible. Only ever
+  // applies to app-recorded audio, never to an uploaded file, which is the
+  // user's own pre-existing file. 0 trashes right after success; -1 keeps it
+  // indefinitely.
+  recordingRetentionDays: number;
   // Minutes of silence after which a recording stops itself; 0 is off. Read
   // when a recording starts, so a change mid-recording applies to the next one.
   autoStopSilenceMinutes: number;
@@ -88,7 +91,7 @@ const DEFAULT_SETTINGS: VoiceInputSettings = {
   audioSource: "microphone",
   micDeviceId: undefined,
   outputDeviceId: undefined,
-  autoTrashRecordings: true,
+  recordingRetentionDays: 7,
   autoStopSilenceMinutes: 0,
   trimSilence: false,
 };
@@ -98,8 +101,10 @@ function readStoredSettings(): VoiceInputSettings {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<VoiceInputSettings>;
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    const parsed = JSON.parse(raw) as Partial<VoiceInputSettings> & { autoTrashRecordings?: boolean };
+    const recordingRetentionDays = parsed.recordingRetentionDays ?? (parsed.autoTrashRecordings === false ? -1 : 7);
+    const { autoTrashRecordings: _old, ...current } = parsed;
+    return { ...DEFAULT_SETTINGS, ...current, recordingRetentionDays };
   } catch {
     return DEFAULT_SETTINGS;
   }

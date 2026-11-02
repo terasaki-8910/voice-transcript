@@ -35,6 +35,7 @@ export interface TranscribeRequest {
   runId?: string;
   // Cut stretches of complete silence before upload; absent = off.
   trimSilence?: boolean;
+  replaceId?: number;
 }
 
 export interface TranscribeProgress {
@@ -102,6 +103,8 @@ export interface HistoryEntry {
   startedAt: Date;
   model: string;
   language?: string;
+  detectedLanguage?: string;
+  revision?: number;
   formats: string[];
   status: "success" | "failed";
   transcriptText?: string;
@@ -126,6 +129,7 @@ interface HistoryEntryDto {
   startedAt: string;
   model: string;
   language: string | null;
+  detectedLanguage?: string | null;
   formats: string[];
   status: "success" | "failed";
   transcriptText: string | null;
@@ -140,12 +144,21 @@ function fromDto(dto: HistoryEntryDto): HistoryEntry {
     startedAt: new Date(dto.startedAt),
     model: dto.model,
     language: dto.language ?? undefined,
+    detectedLanguage: dto.detectedLanguage ?? undefined,
     formats: dto.formats,
     status: dto.status,
     transcriptText: dto.transcriptText ?? undefined,
     title: dto.title ?? undefined,
     noteCount: dto.noteCount,
   };
+}
+
+export function audioFileExists(path: string): Promise<boolean> {
+  return invoke("audio_file_exists", { path });
+}
+
+export function sweepRecordings(retentionDays: number, protectedPaths: string[]): Promise<string[]> {
+  return invoke("sweep_recordings", { retentionDays, protectedPaths });
 }
 
 // No standalone getHistory(id): the list response already includes

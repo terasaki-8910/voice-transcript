@@ -33,6 +33,7 @@ import { useRecording } from "../recording/RecordingContext";
 import { pickFiles } from "../../lib/tauri";
 import { ThemeToggle } from "../../theme/ThemeToggle";
 import { LanguageToggle } from "../../i18n/LanguageToggle";
+import { LANGUAGE_OPTIONS, useVoiceInputSettings } from "../preferences/VoiceInputSettingsContext";
 import { useAutoCollapse, isNarrowWindow } from "./useAutoCollapse";
 import "./sidebar.css";
 
@@ -49,6 +50,7 @@ export function Sidebar({ preferencesOpen, onOpenPreferences, onOpenSearch }: Si
   const { canGoBack, canGoForward, back, forward, close } = useHistoryNav();
   const { addFiles } = useQueue();
   const recording = useRecording();
+  const { autoDetectLanguage, language, setSettings } = useVoiceInputSettings();
   const [isCollapsed, setIsCollapsed] = useState(isNarrowWindow);
   useAutoCollapse(setIsCollapsed);
 
@@ -124,6 +126,17 @@ export function Sidebar({ preferencesOpen, onOpenPreferences, onOpenSearch }: Si
           {isRecording ? <FiSquare aria-hidden="true" /> : <FiMic aria-hidden="true" />}
         </button>
       </div>
+      <label className="sidebar-language">
+        <span>{t("transcriptionLanguageLabel")}</span>
+        <span className="select-wrap">
+          <select value={autoDetectLanguage ? "auto" : language} onChange={(e) =>
+            e.target.value === "auto" ? setSettings({ autoDetectLanguage: true })
+              : setSettings({ autoDetectLanguage: false, language: e.target.value })}>
+            <option value="auto">{t("languageAuto")}</option>
+            {LANGUAGE_OPTIONS.map((opt) => <option key={opt.code} value={opt.code}>{t(opt.labelKey)}</option>)}
+          </select>
+        </span>
+      </label>
       {recording.error && <p className="sidebar-record-error">{recording.error}</p>}
       {recording.silentSources && (
         // The recording itself succeeded and is already queued -- this only

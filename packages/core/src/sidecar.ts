@@ -28,6 +28,8 @@ import {
   deleteHistoryEntry,
   searchHistory,
   updateTranscriptionTitle,
+  replaceTranscription,
+  expiredRecordings,
 } from "./db/history.js";
 import {
   listDictionary,
@@ -125,6 +127,7 @@ export interface TranscribeArgs {
   language?: string;
   format: OutputFormat;
   trimSilence?: boolean; // default false
+  replaceId?: number;
 }
 
 export interface TranscribeResponse {
@@ -157,6 +160,8 @@ export interface SidecarDeps {
   audio?: AudioBackend;
   makeTranscriber?: (apiKey: string) => Transcriber;
   recordHistory?: (input: HistoryRecordInput, opts: { dictionaryApplied: boolean }) => Promise<HistoryWriteResult>;
+  replaceTranscription?: (id: number, input: { model: string; language?: string; result: import("./types.js").TranscriptResult }) => Promise<void>;
+  expiredRecordings?: (paths: string[], olderThanDays: number) => Promise<string[]>;
   // Flushes the pending-history outbox; handleListHistory calls it before listing.
   flushPending?: () => Promise<unknown>;
   listHistory?: () => Promise<HistoryRecord[]>;
@@ -251,6 +256,16 @@ export async function handleTranscribe(
         dictionaryApplied: opts.dictionaryApplied,
       }));
 
+  // Redo must have a writable history row before spending audio allowance.
+  const replacementDb = args.replaceId === undefined || deps.replaceTranscription ? undefined : createDb();
+  if (args.replaceId !== undefined && !deps.replaceTranscription && !replacementDb) {
+    throw new Error("DATABASE_URL not set; cannot replace a transcription.");
+  }
+  if (replacementDb) await ensureSchema(replacementDb, migrationsFolder(env));
+  const replace = deps.replaceTranscription ??
+    ((id: number, input: { model: string; language?: string; result: import("./types.js").TranscriptResult }) =>
+      replaceTranscription(replacementDb!, id, input));
+
   await audio.assertAvailable();
 
   const historyBase = {
@@ -282,10 +297,12 @@ export async function handleTranscribe(
     const dictionary = await fetchDictionarySafe(env, deps);
     const result = applyDictionary(rawResult, dictionary.entries);
     const rendered = render(result, args.format);
-    const written = await recordHistory(
-      { ...historyBase, status: "success", result, startedAt },
-      { dictionaryApplied: dictionary.loaded },
-    );
+    const written = args.replaceId === undefined
+      ? await recordHistory(
+          { ...historyBase, status: "success", result, startedAt },
+          { dictionaryApplied: dictionary.loaded },
+        )
+      : (await replace(args.replaceId, { model: args.model, language: args.language, result }), { id: args.replaceId, pending: false });
     return {
       text: result.text,
       rendered,
@@ -295,9 +312,21 @@ export async function handleTranscribe(
       ...(written.pending ? { historyPending: true } : {}),
     };
   } catch (err) {
-    await recordHistory({ ...historyBase, status: "failed", startedAt }, { dictionaryApplied: true }); // no transcript, nothing to correct later
+    if (args.replaceId === undefined) await recordHistory({ ...historyBase, status: "failed", startedAt }, { dictionaryApplied: true }); // no transcript, nothing to correct later
     throw err;
   }
+}
+
+// Rust supplies only files from its own recordings directory; the DB decides
+// which successful recordings have aged past the selected retention period.
+export async function handleExpiredRecordings(
+  args: { paths: string[]; olderThanDays: number }, deps: SidecarDeps = {},
+): Promise<string[]> {
+  if (deps.expiredRecordings) return deps.expiredRecordings(args.paths, args.olderThanDays);
+  const db = createDb();
+  if (!db) throw new Error("DATABASE_URL not set; cannot sweep recordings.");
+  await ensureSchema(db, migrationsFolder(process.env));
+  return expiredRecordings(db, args.paths, args.olderThanDays);
 }
 
 // ACCEPTANCE H2: list past runs for the GUI's history view. Returns []
@@ -588,6 +617,11 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       case "list-history":
         data = await handleListHistory();
         break;
+      case "expired-recordings": {
+        const args = JSON.parse(argJson ?? "{}") as { paths: string[]; olderThanDays: number };
+        data = await handleExpiredRecordings(args);
+        break;
+      }
       case "get-history": {
         const args = JSON.parse(argJson ?? "{}") as { id: number };
         data = await handleGetHistory(args);

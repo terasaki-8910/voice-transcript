@@ -20,7 +20,7 @@ function deferred<T>() {
 }
 
 function QueueInspector() {
-  const { items, addFiles, retry } = useQueue();
+  const { items, addFiles, retranscribe, retry } = useQueue();
   return (
     <div>
       <button type="button" onClick={() => addFiles(["/audio/a.m4a", "/audio/b.m4a"])}>
@@ -29,6 +29,8 @@ function QueueInspector() {
       <button type="button" onClick={() => addFiles(["/recordings/r.wav"], "recording")}>
         add-recording
       </button>
+      <button type="button" onClick={() => retranscribe({ filePath: "/audio/a.m4a", fileName: "redo", replaceId: 7, language: "en" })}>redo-en</button>
+      <button type="button" onClick={() => retranscribe({ filePath: "/audio/a.m4a", fileName: "redo-auto", replaceId: 7 })}>redo-auto</button>
       <ul>
         {items.map((item) => (
           <li key={item.id} data-testid={item.fileName}>
@@ -58,6 +60,32 @@ function renderQueue(transcribeFn: (request: TranscribeRequest) => Promise<Trans
 }
 
 describe("QueueContext", () => {
+  it("sends and retries the same replacement id and explicit language override", async () => {
+    const requests: TranscribeRequest[] = [];
+    const transcribeFn = vi.fn(async (request: TranscribeRequest) => {
+      requests.push(request);
+      if (requests.length === 1) throw new Error("retry");
+      return { text: "new", rendered: "new", id: 7 };
+    });
+    renderQueue(transcribeFn);
+    fireEvent.click(screen.getByText("redo-en"));
+    await waitFor(() => expect(screen.getByTestId("redo").textContent).toContain("failed"));
+    fireEvent.click(screen.getByText("retry-redo"));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests.map(({ language, replaceId }) => ({ language, replaceId }))).toEqual([
+      { language: "en", replaceId: 7 }, { language: "en", replaceId: 7 },
+    ]);
+  });
+
+  it("sends undefined for an explicit auto-detect replacement", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ autoDetectLanguage: false, language: "ja" }));
+    const requests: TranscribeRequest[] = [];
+    renderQueue(async (request) => { requests.push(request); return { text: "new", rendered: "new", id: 7 }; });
+    fireEvent.click(screen.getByText("redo-auto"));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toMatchObject({ replaceId: 7, language: undefined });
+    localStorage.clear();
+  });
   it("processes queued items one at a time, in order", async () => {
     const calls: TranscribeRequest[] = [];
     const deferreds: ReturnType<typeof deferred<TranscribeResponse>>[] = [];

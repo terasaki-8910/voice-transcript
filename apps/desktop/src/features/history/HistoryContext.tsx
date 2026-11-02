@@ -62,6 +62,7 @@ interface HistoryContextValue {
   reportActionError: (id: number, message: string) => void;
   setNoteCount: (id: number, count: number) => void;
   setTranscriptText: (id: number, text: string) => void;
+  applyReplacement: (id: number, input: { text: string; language?: string; detectedLanguage?: string; model: string }) => void;
 }
 
 const HistoryContext = createContext<HistoryContextValue | null>(null);
@@ -130,11 +131,15 @@ export function HistoryProvider({
     setStatus((prev) => (prev === "ready" ? prev : "loading"));
     listHistoryFn()
       .then((rows) => {
-        setItems(rows);
+        setItems((prev) => {
+          const revisions = new Map(prev.map((item) => [item.id, item.revision]));
+          const next = rows.map((item) => ({ ...item, revision: revisions.get(item.id) }));
+          saveCache(next);
+          return next;
+        });
         setStatus("ready");
         setError(undefined);
         setSyncError(undefined);
-        saveCache(rows);
       })
       .catch((err: unknown) => {
         setItems((prevItems) => {
@@ -226,6 +231,18 @@ export function HistoryProvider({
     setItems((prev) => prev.map((item) => item.id === id ? { ...item, transcriptText: text } : item));
   };
 
+  const applyReplacement = (id: number, input: { text: string; language?: string; detectedLanguage?: string; model: string }) => {
+    setItems((prev) => {
+      const next = prev.map((item) => item.id === id ? {
+        ...item, transcriptText: input.text, language: input.language,
+        detectedLanguage: input.detectedLanguage, model: input.model,
+        noteCount: 0, revision: (item.revision ?? 0) + 1,
+      } : item);
+      saveCache(next);
+      return next;
+    });
+  };
+
   return (
     <HistoryContext.Provider
       value={{
@@ -245,6 +262,7 @@ export function HistoryProvider({
         reportActionError,
         setNoteCount,
         setTranscriptText,
+        applyReplacement,
       }}
     >
       {children}

@@ -165,6 +165,35 @@ history of past runs.
   forward buttons and search results open entries here. Rows still copy and export
   directly; "copy with notes" fetches the row's notes when clicked, since rows no
   longer hold them. Notes are added and edited only in this view.
+- **Choosing the language, and transcribing again in another one (added
+  2026-11-02, user-reported: English practice sometimes came back translated into
+  Japanese).** Whisper does not refuse speech in another language: it outputs the
+  language it was told or detected, and translates to get there. On 2026-11-02 the
+  same recording gave English with `en` and Japanese with auto-detect, word for word
+  a translation. Auto-detection runs per uploaded chunk, so a long recording can
+  also change language partway through. Two things follow. The language control
+  moved from Settings alone to the sidebar as well, sharing the same setting, since
+  a choice left behind in Settings is how a Japanese meeting went out as English. And
+  the reading view shows the language used and offers "Transcribe again in" another
+  one. The detected language is now stored (`detected_language`), separately from
+  the one requested. Redoing confirms first, runs through the queue so progress and
+  rate limits behave as usual, and replaces the row in place only on success: its
+  title, date, and source stay, its notes are removed, and anything deleted from the
+  text comes back. A new row was rejected because two rows would share one audio
+  file, and deleting either trashes it. A failure writes nothing, and a database that
+  cannot be reached is an error rather than a parked record. Redoing a whole
+  transcript in one language translates anything spoken in another, so a mixed session
+  needs the range version.
+- **Keeping recordings (revised 2026-11-02; the previous setting moved audio to the
+  trash right after transcribing, which left nothing to redo from).** Settings > Voice
+  input sets how long a recording stays: trash right after transcribing, 1, 7 (default),
+  or 30 days, or never. An old "trash after transcription" setting becomes 7 days and
+  an old "off" becomes never. On launch and when a queue item finishes, the app looks
+  at the files in its own recordings directory and trashes those whose history has a
+  success and whose newest run is older than the limit. A file with no history row (a
+  crash-recovered recording) or only failed runs is kept, as are files still in the
+  queue. Uploaded files are never touched. At 48 kHz this keeps about 345 MB per hour
+  of recording for the period chosen. With no database, nothing is swept.
 - **Transcript text size (added 2026-11-02, user-requested, for reading minutes
   in the app rather than only copying them out):** Cmd/Ctrl with plus, minus, or
   0 changes the size of transcript body text in Queue and History, in fixed steps
@@ -339,8 +368,8 @@ history of past runs.
 - A sectioned Settings dialog (renamed in substance from the original
   single-panel Preferences view, same entry points) — sections: **Voice
   input** (spoken-language auto-detect + override, Whisper model, audio
-  source, recording microphone, captured output device, auto-trash
-  recordings after a successful transcription), **Custom
+  source, recording microphone, captured output device, how long to keep
+  recordings), **Custom
   dictionary** (see below), **General** (display
   preferences, plus the running version and a manual "Check for updates" --
   see In-app updates below), **Connection** (`GROQ_API_KEY` / `DATABASE_URL`, described

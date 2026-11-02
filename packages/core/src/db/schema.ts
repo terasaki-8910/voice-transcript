@@ -23,6 +23,7 @@ export const transcriptions = pgTable("transcriptions", {
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   model: text("model").notNull(),
   language: text("language"),
+  detectedLanguage: text("detected_language"),
   formats: jsonb("formats").$type<string[]>().notNull(),
   status: transcriptionStatus("status").notNull(),
   transcriptText: text("transcript_text"),

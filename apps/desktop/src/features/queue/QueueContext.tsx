@@ -30,6 +30,11 @@ export interface QueueItem {
   result?: TranscribeResponse;
   noteCount?: number;
   error?: string;
+  replaceId?: number;
+  languageOverride?: { language?: string };
+  revision?: number;
+  modelUsed?: string;
+  languageUsed?: string;
   // Only while status is "transcribing" -- cleared once it finishes either way.
   progress?: QueueProgress;
 }
@@ -37,6 +42,7 @@ export interface QueueItem {
 interface QueueContextValue {
   items: QueueItem[];
   addFiles: (filePaths: string[], origin?: QueueItemOrigin) => void;
+  retranscribe: (input: { filePath: string; fileName: string; replaceId: number; language?: string }) => void;
   retry: (id: string) => void;
   // Removes a "done"/"failed" item from the queue list only -- a purely
   // client-side dismissal (the source file and, for "done" items, the
@@ -47,6 +53,7 @@ interface QueueContextValue {
   remove: (id: string) => void;
   setNoteCount: (itemId: string, count: number) => void;
   setResultText: (transcriptionId: number, text: string) => void;
+  applyReplacement: (transcriptionId: number, text: string) => void;
 }
 
 const QueueContext = createContext<QueueContextValue | null>(null);
@@ -122,6 +129,13 @@ export function QueueProvider({
     ]);
   };
 
+  const retranscribe = ({ filePath, fileName, replaceId, language }: { filePath: string; fileName: string; replaceId: number; language?: string }) => {
+    setItems((prev) => [...prev, {
+      id: makeId(), filePath, fileName, status: "queued", replaceId,
+      languageOverride: { language },
+    }]);
+  };
+
   const retry = (id: string) => {
     setItems((prev) =>
       prev.map((item) =>
@@ -142,19 +156,27 @@ export function QueueProvider({
     setItems((prev) => prev.map((item) => item.result?.id === transcriptionId ? { ...item, result: { ...item.result, text } } : item));
   };
 
+  const applyReplacement = (transcriptionId: number, text: string) => {
+    setItems((prev) => prev.map((item) => item.result?.id === transcriptionId
+      ? { ...item, result: { ...item.result, text }, noteCount: 0, revision: (item.revision ?? 0) + 1 }
+      : item));
+  };
+
   useEffect(() => {
     if (processingRef.current) return;
     const next = items.find((item) => item.status === "queued");
     if (!next) return;
 
     processingRef.current = true;
-    setItems((prev) => prev.map((item) => (item.id === next.id ? { ...item, status: "transcribing" } : item)));
+    const requestedLanguage = next.languageOverride ? next.languageOverride.language : autoDetectLanguage ? undefined : language;
+    setItems((prev) => prev.map((item) => (item.id === next.id ? { ...item, status: "transcribing", modelUsed: model, languageUsed: requestedLanguage } : item)));
 
     transcribeFn({
       filePath: next.filePath,
       model,
       format: "txt",
-      language: autoDetectLanguage ? undefined : language,
+      language: requestedLanguage,
+      replaceId: next.replaceId,
       runId: next.id,
       trimSilence,
     })
@@ -176,7 +198,7 @@ export function QueueProvider({
       });
   }, [items, transcribeFn, model, autoDetectLanguage, language, trimSilence]);
 
-  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retry, remove, setNoteCount, setResultText }), [items]);
+  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retranscribe, retry, remove, setNoteCount, setResultText, applyReplacement }), [items]);
 
   return <QueueContext.Provider value={value}>{children}</QueueContext.Provider>;
 }

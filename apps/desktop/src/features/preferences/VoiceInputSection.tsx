@@ -31,7 +31,7 @@ export function VoiceInputSection() {
     audioSource,
     micDeviceId,
     outputDeviceId,
-    autoTrashRecordings,
+    recordingRetentionDays,
     autoStopSilenceMinutes,
     trimSilence,
     setSettings,
@@ -201,15 +201,19 @@ export function VoiceInputSection() {
       </label>
       <p className="settings-hint">{t("voiceInputAutoStopDescription")}</p>
 
-      <label className="modal-checkbox-row">
-        <input
-          type="checkbox"
-          checked={autoTrashRecordings}
-          onChange={(e) => setSettings({ autoTrashRecordings: e.target.checked })}
-        />
-        {t("voiceInputAutoTrashRecordings")}
+      <label htmlFor="voice-input-retention">
+        {t("voiceInputRetentionLabel")}
+        <span className="select-wrap">
+          <select id="voice-input-retention" value={recordingRetentionDays}
+            onChange={(e) => setSettings({ recordingRetentionDays: Number(e.target.value) })}>
+            {[0, 1, 7, 30, -1].map((days) => <option key={days} value={days}>
+              {days === 0 ? t("voiceInputRetentionNow") : days === 1 ? t("voiceInputRetentionDay") : days === -1
+                ? t("voiceInputRetentionForever") : t("voiceInputRetentionDays").replace("{days}", String(days))}
+            </option>)}
+          </select>
+        </span>
       </label>
-      <p className="settings-hint">{t("voiceInputAutoTrashRecordingsDescription")}</p>
+      <p className="settings-hint">{t("voiceInputRetentionDescription")}</p>
     </div>
   );
 }

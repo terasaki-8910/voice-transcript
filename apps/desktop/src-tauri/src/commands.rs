@@ -34,6 +34,8 @@ pub struct TranscribeRequest {
     // input). Absent from older callers = off.
     #[serde(default)]
     pub trim_silence: bool,
+    #[serde(default)]
+    pub replace_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -261,6 +263,7 @@ pub async fn transcribe(
         "language": request.language,
         "format": request.format,
         "trimSilence": request.trim_silence,
+        "replaceId": request.replace_id,
     })
     .to_string();
 
@@ -308,6 +311,7 @@ pub struct HistoryRecordDto {
     pub started_at: String,
     pub model: String,
     pub language: Option<String>,
+    pub detected_language: Option<String>,
     pub formats: Vec<String>,
     pub status: String,
     pub transcript_text: Option<String>,
@@ -369,6 +373,40 @@ fn trash_if_exists(path: &str) -> bool {
     {
         trash::delete(path).is_ok()
     }
+}
+
+#[tauri::command]
+pub fn audio_file_exists(path: String) -> bool {
+    std::path::Path::new(&path).exists()
+}
+
+// Only the app's own recording directory is enumerated, so the webview
+// cannot nominate an uploaded file for automated trashing.
+#[tauri::command]
+pub async fn sweep_recordings(
+    app: tauri::AppHandle,
+    retention_days: i64,
+    protected_paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    if retention_days <= 0 { return Ok(vec![]); }
+    let dir = crate::recording::recordings_dir(&app)?;
+    let paths: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("failed to list recordings: {e}"))?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "wav"))
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    if paths.is_empty() { return Ok(vec![]); }
+    let args = serde_json::json!({ "paths": paths, "olderThanDays": retention_days }).to_string();
+    let expired: Vec<String> = run_sidecar(&app, "expired-recordings", &args, db_env(&app), |_| {}).await?;
+    let mut trashed = vec![];
+    for path in expired {
+        if !protected_paths.contains(&path) && paths.contains(&path) && trash_if_exists(&path) {
+            trashed.push(path);
+        }
+    }
+    Ok(trashed)
 }
 
 #[tauri::command]
@@ -741,6 +779,14 @@ mod tests {
         let with: TranscribeRequest =
             serde_json::from_str(r#"{"filePath":"a.m4a","model":"m","format":"txt","trimSilence":true}"#).expect("with trimSilence");
         assert!(with.trim_silence);
+    }
+
+    #[test]
+    fn transcribe_request_replace_id_is_optional() {
+        let without: TranscribeRequest = serde_json::from_str(r#"{"filePath":"a.m4a","model":"m","format":"txt"}"#).unwrap();
+        assert_eq!(without.replace_id, None);
+        let with: TranscribeRequest = serde_json::from_str(r#"{"filePath":"a.m4a","model":"m","format":"txt","replaceId":7}"#).unwrap();
+        assert_eq!(with.replace_id, Some(7));
     }
 
     #[test]
