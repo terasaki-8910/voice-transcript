@@ -29,6 +29,9 @@ pub const EVENT_ADD_FILES: &str = "menu-add-files";
 pub const EVENT_OPEN_HISTORY: &str = "menu-open-history";
 pub const EVENT_EXPORT: &str = "menu-export";
 pub const EVENT_PREFERENCES: &str = "menu-preferences";
+pub const EVENT_TEXT_BIGGER: &str = "menu-text-bigger";
+pub const EVENT_TEXT_SMALLER: &str = "menu-text-smaller";
+pub const EVENT_TEXT_RESET: &str = "menu-text-reset";
 
 fn is_ja(lang: &str) -> bool {
     lang == "ja"
@@ -64,6 +67,12 @@ pub fn build<R: Runtime>(app: &tauri::AppHandle<R>, lang: &str) -> tauri::Result
         true,
         None::<&str>,
     )?;
+    let text_bigger = MenuItem::with_id(app, EVENT_TEXT_BIGGER, label(lang, "Make Text Bigger", "文字を大きく"), true,
+        if cfg!(target_os = "macos") { Some("CmdOrCtrl+=") } else { None })?;
+    let text_smaller = MenuItem::with_id(app, EVENT_TEXT_SMALLER, label(lang, "Make Text Smaller", "文字を小さく"), true,
+        if cfg!(target_os = "macos") { Some("CmdOrCtrl+-") } else { None })?;
+    let text_reset = MenuItem::with_id(app, EVENT_TEXT_RESET, label(lang, "Actual Size", "文字を標準サイズに"), true,
+        if cfg!(target_os = "macos") { Some("CmdOrCtrl+0") } else { None })?;
     let export = MenuItem::with_id(app, EVENT_EXPORT, label(lang, "Export...", "エクスポート..."), true, None::<&str>)?;
     let preferences = MenuItem::with_id(
         app,
@@ -102,7 +111,8 @@ pub fn build<R: Runtime>(app: &tauri::AppHandle<R>, lang: &str) -> tauri::Result
         ],
     )?;
 
-    let view_menu = Submenu::with_items(app, label(lang, "View", "表示"), true, &[&open_history])?;
+    let view_menu = Submenu::with_items(app, label(lang, "View", "表示"), true,
+        &[&open_history, &PredefinedMenuItem::separator(app)?, &text_bigger, &text_smaller, &text_reset])?;
 
     let window_menu = Submenu::with_id_and_items(
         app,
@@ -211,6 +221,15 @@ pub fn handle_event<R: Runtime>(app: &tauri::AppHandle<R>, event: tauri::menu::M
         }
         EVENT_PREFERENCES => {
             let _ = app.emit(EVENT_PREFERENCES, ());
+        }
+        EVENT_TEXT_BIGGER => {
+            let _ = app.emit(EVENT_TEXT_BIGGER, ());
+        }
+        EVENT_TEXT_SMALLER => {
+            let _ = app.emit(EVENT_TEXT_SMALLER, ());
+        }
+        EVENT_TEXT_RESET => {
+            let _ = app.emit(EVENT_TEXT_RESET, ());
         }
         EVENT_VIEW_ON_GITHUB => {
             let _ = app.opener().open_url(REPO_URL, None::<&str>);

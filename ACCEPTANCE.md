@@ -137,6 +137,10 @@ integration acceptance.
   `TranscribeRequest` treats a missing `trimSilence` as false and forwards it
   to the sidecar (`VoiceInputSection.test.tsx`, `QueueContext.test.tsx`,
   `commands.rs` unit tests, `sidecar.test.ts`).
+- **G15** — Cmd/Ctrl with plus (or ";"), minus, or 0 steps transcript body text
+  through 80-200% or resets it, the native View menu does the same, and the size
+  survives a restart; other text keeps its size (`DisplayPreferencesContext.test.tsx`,
+  `useTranscriptTextShortcuts.test.tsx`, `useMenuEvents.test.tsx`).
 
 ## H. Transcription history (Postgres)
 - **H1** — Every completed run (CLI or GUI) writes one history record:

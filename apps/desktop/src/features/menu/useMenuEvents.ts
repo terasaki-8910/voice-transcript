@@ -1,4 +1,4 @@
-// F21 (native-menu). Bridges the four webview-facing native menu events
+// F21 (native-menu). Bridges the seven webview-facing native menu events
 // (menu.rs's EVENT_* constants) to the same actions their in-webview
 // equivalents already trigger -- "View on GitHub" isn't listed here
 // because it's handled entirely in Rust (opens the URL directly, no
@@ -14,6 +14,7 @@ import { useQueue } from "../queue/QueueContext";
 import { useNav } from "../nav/NavContext";
 import { useSelection } from "../selection/SelectionContext";
 import { pickFiles, pickSavePath, exportTranscript } from "../../lib/tauri";
+import { useDisplayPreferences } from "../preferences/DisplayPreferencesContext";
 
 export interface UseMenuEventsDeps {
   pickFilesFn?: () => Promise<string[]>;
@@ -26,6 +27,7 @@ export function useMenuEvents(onOpenPreferences: () => void, deps: UseMenuEvents
   const { addFiles } = useQueue();
   const { setActiveTab } = useNav();
   const { selection } = useSelection();
+  const { increaseTranscriptText, decreaseTranscriptText, resetTranscriptText } = useDisplayPreferences();
 
   useEffect(() => {
     const unlistenPromises = [
@@ -47,10 +49,14 @@ export function useMenuEvents(onOpenPreferences: () => void, deps: UseMenuEvents
       listen("menu-preferences", () => {
         onOpenPreferences();
       }),
+      listen("menu-text-bigger", increaseTranscriptText),
+      listen("menu-text-smaller", decreaseTranscriptText),
+      listen("menu-text-reset", resetTranscriptText),
     ];
 
     return () => {
       unlistenPromises.forEach((p) => void p.then((unlisten) => unlisten()));
     };
-  }, [addFiles, setActiveTab, selection, onOpenPreferences, pickFilesFn, pickSavePathFn, exportTranscriptFn]);
+  }, [addFiles, setActiveTab, selection, onOpenPreferences, pickFilesFn, pickSavePathFn, exportTranscriptFn,
+    increaseTranscriptText, decreaseTranscriptText, resetTranscriptText]);
 }
