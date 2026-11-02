@@ -152,6 +152,16 @@ history of past runs.
   Standard OS/Tauri menu conventions (About, Quit, Edit commands, Window
   menu on macOS, etc.) are included by platform convention and aren't
   itemized here.
+- **Transcript text size (added 2026-11-02, user-requested, for reading minutes
+  in the app rather than only copying them out):** Cmd/Ctrl with plus, minus, or
+  0 changes the size of transcript body text in Queue and History, in fixed steps
+  from 80% to 200%, and the size is remembered. The same commands are in the
+  native View menu and Settings > General. Only the body text changes, not the
+  rest of the UI; Tauri's whole-page zoom was rejected for that reason. On a
+  Japanese keyboard plus is Shift+";", so ";" counts as plus, as it does in
+  browsers. Native accelerators are registered on macOS only: elsewhere the
+  webview's key handler does the work, and an accelerator could fire a second
+  time.
 
 ## Audio recording
 - The GUI can record directly from the microphone as a second way to get

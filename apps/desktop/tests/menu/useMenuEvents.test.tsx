@@ -6,8 +6,9 @@
 // are injected (see useMenuEvents.ts's UseMenuEventsDeps), so no module
 // mock is needed for those.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { useMenuEvents } from "../../src/features/menu/useMenuEvents";
+import { DisplayPreferencesProvider, useDisplayPreferences } from "../../src/features/preferences/DisplayPreferencesContext";
 import { QueueProvider, useQueue } from "../../src/features/queue/QueueContext";
 import { VoiceInputSettingsProvider } from "../../src/features/preferences/VoiceInputSettingsContext";
 import { NavProvider, useNav } from "../../src/features/nav/NavContext";
@@ -43,11 +44,13 @@ function Harness({ onOpenPreferences, pickFilesFn, pickSavePathFn, exportTranscr
   const { items } = useQueue();
   const { activeTab } = useNav();
   const { setSelection } = useSelection();
+  const { transcriptTextScale } = useDisplayPreferences();
 
   return (
     <div>
       <p data-testid="active-tab">{activeTab}</p>
       <p data-testid="queue-count">{items.length}</p>
+      <p data-testid="text-scale">{transcriptTextScale}</p>
       {initialSelection && (
         <button type="button" onClick={() => setSelection(initialSelection)}>
           seed-selection
@@ -66,7 +69,8 @@ function renderHarness(props: Partial<HarnessProps> = {}) {
   };
   const merged = { ...defaults, ...props };
   render(
-    <VoiceInputSettingsProvider>
+    <DisplayPreferencesProvider>
+      <VoiceInputSettingsProvider>
       <NavProvider>
         <SelectionProvider>
           <QueueProvider transcribeFn={() => Promise.resolve({ text: "", rendered: "" })}>
@@ -74,7 +78,8 @@ function renderHarness(props: Partial<HarnessProps> = {}) {
           </QueueProvider>
         </SelectionProvider>
       </NavProvider>
-    </VoiceInputSettingsProvider>,
+      </VoiceInputSettingsProvider>
+    </DisplayPreferencesProvider>,
   );
   return merged;
 }
@@ -82,6 +87,18 @@ function renderHarness(props: Partial<HarnessProps> = {}) {
 describe("useMenuEvents", () => {
   beforeEach(() => {
     handlers.clear();
+    window.localStorage.clear();
+  });
+
+  it("menu text events adjust and reset the transcript scale", async () => {
+    renderHarness();
+    await waitFor(() => expect(handlers.has("menu-text-bigger")).toBe(true));
+    act(() => fireMenuEvent("menu-text-bigger"));
+    expect(screen.getByTestId("text-scale").textContent).toBe("110");
+    act(() => fireMenuEvent("menu-text-smaller"));
+    expect(screen.getByTestId("text-scale").textContent).toBe("100");
+    act(() => fireMenuEvent("menu-text-reset"));
+    expect(screen.getByTestId("text-scale").textContent).toBe("100");
   });
 
   it("menu-add-files picks files and adds them to the queue", async () => {

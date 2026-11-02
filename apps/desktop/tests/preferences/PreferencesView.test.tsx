@@ -20,6 +20,8 @@ import { DisplayPreferencesProvider } from "../../src/features/preferences/Displ
 import { VoiceInputSettingsProvider } from "../../src/features/preferences/VoiceInputSettingsContext";
 import { PreferencesView } from "../../src/features/preferences/PreferencesView";
 
+vi.mock("../../src/features/updater/UpdatesSettings", () => ({ UpdatesSettings: () => null }));
+
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (command: string, ...rest: unknown[]) => {
@@ -83,6 +85,19 @@ describe("PreferencesView - section navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Custom dictionary" }));
     expect(screen.getByText("Manage word replacements applied to every transcript.")).toBeDefined();
     expect(screen.getByRole("button", { name: "Custom dictionary" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("changes transcript text size in General", () => {
+    window.localStorage.clear();
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    const select = screen.getByLabelText("Transcript text size") as HTMLSelectElement;
+    expect(Array.from(select.options, (option) => option.textContent)).toEqual(
+      ["80%", "90%", "100%", "110%", "125%", "150%", "175%", "200%"],
+    );
+    fireEvent.change(select, { target: { value: "125" } });
+    expect(select.value).toBe("125");
+    expect(window.localStorage.getItem("voice-transcript-transcript-text-scale")).toBe("125");
   });
 });
 

@@ -15,7 +15,7 @@
 //
 // In-app updates (2026-10-14): UpdaterProvider wraps AppShell, which renders
 // UpdateDialog whenever the provider opens it (launch check or Settings).
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { QueueProvider, useQueue } from "./features/queue/QueueContext";
 import type { QueueItemStatus } from "./features/queue/QueueContext";
 import { AppLayout } from "./features/layout/AppLayout";
@@ -30,6 +30,7 @@ import { UpdaterProvider, useUpdater } from "./features/updater/UpdaterContext";
 import { UpdateDialog } from "./features/updater/UpdateDialog";
 import { useMenuEvents } from "./features/menu/useMenuEvents";
 import { useVoiceInputSettings } from "./features/preferences/VoiceInputSettingsContext";
+import { useTranscriptTextShortcuts } from "./features/preferences/useTranscriptTextShortcuts";
 import { useI18n } from "./i18n/I18nContext";
 import { setMenuLanguage } from "./lib/tauri";
 
@@ -40,7 +41,9 @@ import { setMenuLanguage } from "./lib/tauri";
 export function AppShell() {
   const [showPreferences, setShowPreferences] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
-  useMenuEvents(() => setShowPreferences(true));
+  const openPreferences = useCallback(() => setShowPreferences(true), []);
+  useMenuEvents(openPreferences);
+  useTranscriptTextShortcuts();
 
   // Cmd+F (macOS) / Ctrl+F (Windows/Linux): the conventional in-app search
   // shortcut, works regardless of which tab has focus (not gated behind
