@@ -47,17 +47,31 @@ file at a time with the same engine and produces the same text. Optionally, stre
 
 No length limit. A live level meter shows that sound is coming in, and the source or device can be
 switched without stopping. For lecture videos, recording can stop by itself after a stretch of
-silence. Once a recording is transcribed successfully, its audio file goes to the OS trash.
+silence. If the microphone goes away mid-recording, for example when a MacBook's lid is closed,
+recording continues and the microphone reconnects once it is back. A successfully transcribed
+recording is kept for a chosen period (7 days by default) and then goes to the OS trash.
 
 <p>
   <img src="docs/screenshots/recording-en.png" alt="Recording with the live level meter" width="49%">
   <img src="docs/screenshots/settings-voice-en.png" alt="Voice input settings" width="49%">
 </p>
 
+### Reading and fixing
+
+"View" opens a transcript across the content pane, and Cmd +/- or a pinch resizes only its text.
+Selecting text shows a small bar above it (right-click gives the same actions) to copy, add a
+note, delete, or redo that part in another language. Cmd+Z undoes a deletion.
+
+### Choosing the language, and redoing in another
+
+Whisper writes in the language it is given or detects, so speech in any other language comes
+out translated. The language can be switched from the sidebar, and a transcript that came out in
+the wrong language can be redone in another, as a whole or only for a selected part. A recording
+that mixes languages, such as English practice in Japanese, is fixed part by part.
+
 ### Notes and the custom dictionary
 
-Attach a note to a selected passage without editing the transcript itself (for example, "2GOMCP"
-noted as a mis-hearing of TogoMCP). A note can become a dictionary entry, which fixes every
+Attach a note to a selected passage (for example, "2GOMCP" noted as a mis-hearing of TogoMCP). A note can become a dictionary entry, which fixes every
 transcription from then on. The "スパークル" in the CLI output above is a mis-heard "SPARQL" that
 a dictionary entry would correct.
 
