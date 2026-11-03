@@ -30,8 +30,8 @@ import "./queue.css";
 
 export function QueueView() {
   const { t } = useI18n();
-  const { items, addFiles, retranscribe, setNoteCount: setQueueNoteCount, setResultText } = useQueue();
-  const { items: historyItems, setNoteCount: setHistoryNoteCount, setTranscriptText } = useHistory();
+  const { items, addFiles, retranscribe, setNoteCount: setQueueNoteCount, setTitle, setResultText } = useQueue();
+  const { items: historyItems, setNoteCount: setHistoryNoteCount, setTranscriptText, rename } = useHistory();
   const { currentId, close } = useHistoryNav();
   const { isDragging } = useDragDrop(addFiles);
   const { activeTab, queueReaderId, closeQueueReader } = useNav();
@@ -89,6 +89,7 @@ export function QueueView() {
           onRetranscribe={(language) => retranscribe({ filePath: historyItem.sourceFileName,
             fileName: historyItem.title ?? basename(historyItem.sourceFileName), replaceId: historyItem.id, language })}
           onClose={close}
+          onRename={(title) => rename(historyItem.id, title)}
           onTextChange={(next) => { setTranscriptText(historyItem.id, next); setResultText(historyItem.id, next); }}
           onNoteCountChange={(count) => {
             setHistoryNoteCount(historyItem.id, count);
@@ -99,7 +100,7 @@ export function QueueView() {
       {queueItem && (
         <TranscriptReader
           key={readerKey}
-          title={queueItem.fileName}
+          title={queueItem.title ?? queueItem.fileName}
           text={queueItem.result!.text}
           transcriptionId={queueItem.result!.id}
           initialNoteCount={queueItem.noteCount ?? 0}
@@ -111,6 +112,11 @@ export function QueueView() {
             filePath: queueItem.filePath, fileName: queueItem.fileName, replaceId: queueItem.result.id, language,
           }); }}
           onClose={closeQueueReader}
+          onRename={queueItem.result?.id === undefined ? undefined : async (title) => {
+            const ok = await rename(queueItem.result!.id!, title);
+            if (ok) setTitle(queueItem.id, title || undefined);
+            return ok;
+          }}
           onTextChange={(next) => { if (queueItem.result?.id !== undefined) { setTranscriptText(queueItem.result.id, next); setResultText(queueItem.result.id, next); } }}
           onNoteCountChange={(count) => {
             setQueueNoteCount(queueItem.id, count);

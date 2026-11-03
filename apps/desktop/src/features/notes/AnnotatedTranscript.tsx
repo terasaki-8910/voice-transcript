@@ -13,18 +13,20 @@
 // note itself: the note actually shown is always derived fresh from the
 // current `notes` prop, so a background success/failure that lands while
 // a DIFFERENT note is now open just naturally has nothing to clobber.
-import { useEffect, useRef, useState } from "react";
-import { FiCopy, FiGlobe, FiMessageSquare, FiTrash2 } from "react-icons/fi";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FiChevronDown, FiCopy, FiGlobe, FiMessageSquare, FiTrash2 } from "react-icons/fi";
 import type { KeyboardEvent, ReactNode } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n/I18nContext";
-import { renderAnnotatedText, getSelectionOffsets } from "./textOffsets";
+import { renderAnnotatedText, getSelectionOffsets, rangeFromOffsets } from "./textOffsets";
 import { useDismissOnOutsideClick } from "../../lib/useDismiss";
 import { useClampedPopoverPosition } from "./useClampedPopoverPosition";
 import { isImeComposing } from "../../lib/ime";
 import type { TranscriptNote } from "../../lib/tauri";
 import type { NoteFailure } from "./useTranscriptNotes";
 import { LANGUAGE_OPTIONS } from "../preferences/VoiceInputSettingsContext";
+import { setPendingHighlight } from "../../lib/pendingHighlight";
+import { placeSelectionToolbar } from "./placeSelectionToolbar";
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -35,6 +37,8 @@ interface PendingSelection {
   end: number;
   quotedText: string;
   rect: DOMRect;
+  firstRect?: DOMRect;
+  lastRect?: DOMRect;
 }
 
 interface OpenNote {
@@ -48,6 +52,7 @@ export interface AnnotatedTranscriptProps {
   noteFailures: Map<number, NoteFailure>;
   breakAtPeriod: boolean;
   className?: string;
+  topLimit?: () => number;
   canTakeNotes: boolean;
   canDelete: boolean;
   canRedoRange?: boolean;
@@ -68,6 +73,7 @@ export function AnnotatedTranscript({
   noteFailures,
   breakAtPeriod,
   className,
+  topLimit,
   canTakeNotes,
   canDelete,
   canRedoRange = false,
@@ -86,9 +92,13 @@ export function AnnotatedTranscript({
   const newPopoverRef = useRef<HTMLDivElement>(null);
   const openPopoverRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const toolbarPanelRef = useRef<HTMLDivElement>(null);
   const newTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [context, setContext] = useState<PendingSelection | null>(null);
   const [contextLanguage, setContextLanguage] = useState(false);
+  const [toolbar, setToolbar] = useState<PendingSelection | null>(null);
+  const [toolbarLanguage, setToolbarLanguage] = useState(false);
 
   const [pending, setPending] = useState<PendingSelection | null>(null);
   const [draft, setDraft] = useState("");
@@ -117,6 +127,61 @@ export function AnnotatedTranscript({
   useClampedPopoverPosition(openPopoverRef, open?.rect);
   useClampedPopoverPosition(contextMenuRef, context?.rect);
 
+  useLayoutEffect(() => {
+    const element = toolbarRef.current;
+    if (!element || !toolbar) return;
+    const size = element.getBoundingClientRect();
+    const position = placeSelectionToolbar({ firstRect: toolbar.firstRect ?? toolbar.rect,
+      lastRect: toolbar.lastRect ?? toolbar.rect, size, viewport: { width: window.innerWidth, height: window.innerHeight },
+      topLimit: topLimit?.() ?? 0 });
+    element.style.left = `${position.left}px`;
+    element.style.top = `${position.top}px`;
+    element.style.visibility = "visible";
+  }, [toolbar, topLimit]);
+
+  useEffect(() => {
+    const close = () => { setToolbar(null); setToolbarLanguage(false); };
+    const onMouseUp = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      if (context || pending || open) return;
+      const container = containerRef.current;
+      const offsets = container && getSelectionOffsets(container);
+      const selection = window.getSelection();
+      if (!offsets || !selection?.rangeCount) return;
+      const range = selection.getRangeAt(0);
+      const rects = typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : [];
+      const firstRect = rects[0] ?? (typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : new DOMRect());
+      const lastRect = rects.at(-1) ?? firstRect;
+      setToolbar({ ...offsets, quotedText: text.slice(offsets.start, offsets.end), rect: firstRect, firstRect, lastRect });
+      setToolbarLanguage(false);
+    };
+    const onSelectionChange = () => { if (!containerRef.current || !getSelectionOffsets(containerRef.current)) close(); };
+    const onMouseDown = (event: MouseEvent) => {
+      if (!toolbarRef.current?.contains(event.target as Node) && !toolbarPanelRef.current?.contains(event.target as Node)) close();
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") close(); };
+    document.addEventListener("mouseup", onMouseUp);
+    document.addEventListener("selectionchange", onSelectionChange);
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mouseup", onMouseUp);
+      document.removeEventListener("selectionchange", onSelectionChange);
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [context, pending, open, text]);
+
+  useEffect(() => {
+    const actedOn = context ?? pending ?? (toolbarLanguage ? toolbar : null);
+    setPendingHighlight(actedOn && containerRef.current ? rangeFromOffsets(containerRef.current, actedOn.start, actedOn.end) : null);
+    return () => setPendingHighlight(null);
+  }, [context, pending, toolbar, toolbarLanguage, text]);
+
   useEffect(() => { if (pending) newTextareaRef.current?.focus(); }, [pending]);
   useEffect(() => { if (context) contextMenuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, [context, contextLanguage]);
   useEffect(() => {
@@ -134,8 +199,7 @@ export function AnnotatedTranscript({
   const suggestedReplacement = openNote ? openNote.note.split("\n")[0].trim() : "";
   const replacementToLink = linkReplacement.trim() || suggestedReplacement;
 
-  // Selection stays inert until the user opens the transcript's context
-  // menu. The pointer rectangle anchors that menu without changing the
+  // The pointer rectangle anchors the context menu without changing the
   // selected text or opening the note editor.
   const handleContextMenu = (event: React.MouseEvent<HTMLParagraphElement>) => {
     event.preventDefault();
@@ -143,6 +207,8 @@ export function AnnotatedTranscript({
     const range = container ? getSelectionOffsets(container) : null;
     setContext(null);
     setContextLanguage(false);
+    setToolbar(null);
+    setToolbarLanguage(false);
     if (!range) return;
     dismissOpen();
     setContext({ start: range.start, end: range.end, quotedText: text.slice(range.start, range.end),
@@ -247,6 +313,31 @@ export function AnnotatedTranscript({
       <p ref={containerRef} className={className} onContextMenu={handleContextMenu}>
         {renderAnnotatedText(text, notes, { breakAtPeriod, renderNote })}
       </p>
+
+      {toolbar && <div ref={toolbarRef} className="selection-toolbar" role="toolbar" aria-label={t("selectionActions")}
+        style={{ visibility: "hidden" }}>
+        <button type="button" onMouseDown={(event) => event.preventDefault()}
+          onClick={() => { setToolbar(null); setToolbarLanguage(false); void onCopyText(toolbar.quotedText).catch(() => {}); }}>
+          <FiCopy aria-hidden="true" />{t("copySelection")}</button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()}
+          disabled={!canTakeNotes || notes.some((note) => toolbar.start < note.endOffset && note.startOffset < toolbar.end)}
+          onClick={() => { setPending(toolbar); setToolbar(null); setToolbarLanguage(false); setAddError(undefined); setDraft(""); }}>
+          <FiMessageSquare aria-hidden="true" />{t("addNote")}</button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()}
+          disabled={!canRedoRange} onClick={() => setToolbarLanguage((value) => !value)}>
+          <FiGlobe aria-hidden="true" />{t("redoRangeShort")}<FiChevronDown aria-hidden="true" /></button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()}
+          className="selection-toolbar-danger" disabled={!canDelete} onClick={() => {
+          setToolbar(null); setToolbarLanguage(false); onDeleteRange(toolbar.start, toolbar.end); window.getSelection()?.removeAllRanges();
+        }}><FiTrash2 aria-hidden="true" />{t("deleteSelection")}</button>
+        {toolbarLanguage && <div ref={toolbarPanelRef} className="menu selection-toolbar-panel" role="menu" onMouseDown={(event) => event.preventDefault()}>
+          <p className="reader-language-heading">{t("redoRangeInLanguage")}</p>
+          {([undefined, ...LANGUAGE_OPTIONS.map((option) => option.code)] as (string | undefined)[]).map((code) =>
+            <button key={code ?? "auto"} type="button" className="menu-item" role="menuitem" onClick={() => {
+              setToolbar(null); setToolbarLanguage(false); onRedoRange?.(toolbar.start, toolbar.end, code);
+            }}>{code ? t(LANGUAGE_OPTIONS.find((option) => option.code === code)!.labelKey) : t("languageAuto")}</button>)}
+        </div>}
+      </div>}
 
       {context && (
         <div ref={contextMenuRef} className="menu text-context-menu" role="menu" style={{ visibility: "hidden" }} onMouseDown={(event) => event.preventDefault()}>

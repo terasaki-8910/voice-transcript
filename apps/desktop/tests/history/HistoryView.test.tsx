@@ -202,16 +202,16 @@ describe("HistoryView", () => {
   });
 
   // 2026-09-30, user-requested: recordings get an auto-generated,
-  // non-descriptive filename ("recording-<timestamp>.wav") -- a pencil
-  // next to the status chip lets the user give any entry a real name
+  // non-descriptive filename ("recording-<timestamp>.wav") -- clicking the title
+  // lets the user give any entry a real name
   // without touching sourceFileName itself (the real path trash/delete
   // still key off).
   describe("renaming", () => {
-    it("clicking the pencil turns the filename into an editable input, pre-filled with the current name", async () => {
+    it("clicking the title turns the filename into an editable input, pre-filled with the current name", async () => {
       renderView(async () => [makeEntry()]);
       await waitFor(() => expect(screen.getByText("a.m4a")).toBeDefined());
 
-      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.click(screen.getByRole("button", { name: /Rename:/ }));
       expect(screen.getByLabelText("Rename")).toHaveProperty("value", "a.m4a");
     });
 
@@ -224,7 +224,7 @@ describe("HistoryView", () => {
       );
       await waitFor(() => expect(screen.getByText("a.m4a")).toBeDefined());
 
-      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.click(screen.getByRole("button", { name: /Rename:/ }));
       const input = screen.getByLabelText("Rename");
       fireEvent.change(input, { target: { value: "Team standup" } });
       fireEvent.keyDown(input, { key: "Enter" });
@@ -233,11 +233,11 @@ describe("HistoryView", () => {
       await waitFor(() => expect(screen.getByText("Team standup")).toBeDefined());
       expect(screen.queryByText("a.m4a")).toBeNull();
       // Back to view mode -- the input (role "textbox") is gone, though the
-      // pencil button itself keeps the same "Rename" accessible name idle.
+      // title button returns with a name-specific accessible label.
       expect(screen.queryByRole("textbox", { name: "Rename" })).toBeNull();
     });
 
-    it("saving via the checkmark button works the same as pressing Enter", async () => {
+    it("saving on blur works the same as pressing Enter", async () => {
       const renameHistoryEntryFn = vi.fn(async (id: number, title: string) => ({ id, title }));
       renderWithProviders(
         <HistoryProvider listHistoryFn={async () => [makeEntry()]} renameHistoryEntryFn={renameHistoryEntryFn}>
@@ -246,9 +246,9 @@ describe("HistoryView", () => {
       );
       await waitFor(() => expect(screen.getByText("a.m4a")).toBeDefined());
 
-      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.click(screen.getByRole("button", { name: /Rename:/ }));
       fireEvent.change(screen.getByLabelText("Rename"), { target: { value: "Team standup" } });
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.blur(screen.getByLabelText("Rename"));
 
       await waitFor(() => expect(renameHistoryEntryFn).toHaveBeenCalledWith(1, "Team standup"));
     });
@@ -262,7 +262,7 @@ describe("HistoryView", () => {
       );
       await waitFor(() => expect(screen.getByText("a.m4a")).toBeDefined());
 
-      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.click(screen.getByRole("button", { name: /Rename:/ }));
       fireEvent.change(screen.getByLabelText("Rename"), { target: { value: "abandoned edit" } });
       fireEvent.keyDown(screen.getByLabelText("Rename"), { key: "Escape" });
 
@@ -283,7 +283,7 @@ describe("HistoryView", () => {
       );
       await waitFor(() => expect(screen.getByText("Team standup")).toBeDefined());
 
-      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.click(screen.getByRole("button", { name: /Rename:/ }));
       fireEvent.change(screen.getByLabelText("Rename"), { target: { value: "" } });
       fireEvent.keyDown(screen.getByLabelText("Rename"), { key: "Enter" });
 
@@ -302,7 +302,7 @@ describe("HistoryView", () => {
       );
       await waitFor(() => expect(screen.getByText("a.m4a")).toBeDefined());
 
-      fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+      fireEvent.click(screen.getByRole("button", { name: /Rename:/ }));
       fireEvent.change(screen.getByLabelText("Rename"), { target: { value: "Team standup" } });
       fireEvent.keyDown(screen.getByLabelText("Rename"), { key: "Enter" });
 

@@ -67,6 +67,66 @@ function note(id: number) {
 describe("TranscriptReader", () => {
   beforeEach(() => { invoke.mockReset(); confirm.mockReset(); resetTranscriptEditorForTests(); vi.useRealTimers(); });
 
+  it("closes with the labelled back button, shortcut, and mouse back button", () => {
+    invoke.mockResolvedValue([]);
+    const { onClose } = renderReader();
+    const reader = screen.getByRole("main", { name: "Meeting" });
+    expect(screen.getByRole("button", { name: "Back to list" }).className).toBe("reader-back");
+    fireEvent.keyDown(window, { key: "[", metaKey: true });
+    fireEvent.keyDown(window, { key: "[", ctrlKey: true });
+    fireEvent.mouseUp(reader, { button: 3 });
+    expect(onClose).toHaveBeenCalledTimes(3);
+    const toolbar = document.createElement("div");
+    toolbar.className = "selection-toolbar";
+    reader.append(toolbar);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "[", metaKey: true });
+    fireEvent.mouseUp(reader, { button: 3 });
+    expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("closes once on a horizontal swipe and ignores vertical scrolling", () => {
+    invoke.mockResolvedValue([]);
+    const { onClose } = renderReader();
+    const reader = screen.getByRole("main", { name: "Meeting" });
+    fireEvent.wheel(reader, { deltaX: -200, deltaY: 110 });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.wheel(reader, { deltaX: -80, deltaY: 5 });
+    fireEvent.wheel(reader, { deltaX: -80, deltaY: 5 });
+    fireEvent.wheel(reader, { deltaX: -80, deltaY: 5 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("steps transcript size on ctrl/meta wheel and WebKit gestures", async () => {
+    invoke.mockResolvedValue([]);
+    localStorage.setItem("voice-transcript-transcript-text-scale", "100");
+    renderReader();
+    const reader = screen.getByRole("main", { name: "Meeting" });
+    fireEvent.wheel(reader, { ctrlKey: true, deltaY: -25 });
+    expect(document.documentElement.style.getPropertyValue("--transcript-scale")).toBe("1");
+    fireEvent.wheel(reader, { ctrlKey: true, deltaY: -25 });
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--transcript-scale")).toBe("1.1"));
+    fireEvent.wheel(reader, { metaKey: true, deltaY: 50 });
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--transcript-scale")).toBe("1"));
+    const gesture = (name: string, scale: number) => Object.assign(new Event(name, { bubbles: true, cancelable: true }), { scale });
+    reader.dispatchEvent(gesture("gesturestart", 1));
+    reader.dispatchEvent(gesture("gesturechange", 1.16));
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--transcript-scale")).toBe("1.1"));
+    reader.dispatchEvent(gesture("gesturechange", 1));
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--transcript-scale")).toBe("1"));
+    reader.dispatchEvent(gesture("gestureend", 1));
+  });
+
+  it("renames its title when a rename callback is available", async () => {
+    invoke.mockResolvedValue([]);
+    const onRename = vi.fn(async () => true);
+    renderReader(0, { onRename });
+    fireEvent.click(screen.getByRole("button", { name: "Rename: Meeting" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Rename" }), { target: { value: "Minutes" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Rename" }), { key: "Enter" });
+    await waitFor(() => expect(onRename).toHaveBeenCalledWith("Minutes"));
+  });
+
   it("shows requested and detected language and disables the current choice", async () => {
     invoke.mockImplementation((command: string) => command === "audio_file_exists" ? Promise.resolve(true) : Promise.resolve([]));
     renderReader(0, { audioPath: "/audio/a.wav", language: "japanese", detectedLanguage: "English" });

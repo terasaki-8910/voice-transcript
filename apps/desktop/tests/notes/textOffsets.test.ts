@@ -7,7 +7,7 @@
 import { describe, it, expect } from "vitest";
 import { render } from "@testing-library/react";
 import { createElement } from "react";
-import { getSelectionOffsets, renderAnnotatedText } from "../../src/features/notes/textOffsets";
+import { getSelectionOffsets, rangeFromOffsets, renderAnnotatedText } from "../../src/features/notes/textOffsets";
 import type { TextNoteRange } from "../../src/features/notes/textOffsets";
 
 function renderNotePlain(run: { key: string; text: string; noteId: number }) {
@@ -21,6 +21,18 @@ function renderInto(text: string, notes: TextNoteRange[], breakAtPeriod: boolean
 }
 
 describe("renderAnnotatedText", () => {
+  it("round trips ranges across breaks and marked notes", () => {
+    const container = renderInto("A。BCDEF", [{ id: 1, startOffset: 2, endOffset: 5 }], true).querySelector("p")!;
+    for (const [start, end] of [[0, 1], [1, 4], [2, 5], [3, 7], [0, 7]]) {
+      const range = rangeFromOffsets(container, start, end)!;
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      expect(getSelectionOffsets(container)).toEqual({ start, end });
+    }
+    expect(rangeFromOffsets(container, -1, 2)).toBeNull();
+    expect(rangeFromOffsets(container, 2, 20)).toBeNull();
+  });
   it("renders plain text unchanged with no notes and no period breaks", () => {
     const container = renderInto("hello world", [], false);
     expect(container.textContent).toBe("hello world");

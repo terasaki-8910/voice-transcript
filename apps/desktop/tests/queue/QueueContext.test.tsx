@@ -20,7 +20,7 @@ function deferred<T>() {
 }
 
 function QueueInspector() {
-  const { items, addFiles, retranscribe, retry } = useQueue();
+  const { items, addFiles, retranscribe, retry, setTitle } = useQueue();
   return (
     <div>
       <button type="button" onClick={() => addFiles(["/audio/a.m4a", "/audio/b.m4a"])}>
@@ -31,10 +31,12 @@ function QueueInspector() {
       </button>
       <button type="button" onClick={() => retranscribe({ filePath: "/audio/a.m4a", fileName: "redo", replaceId: 7, language: "en" })}>redo-en</button>
       <button type="button" onClick={() => retranscribe({ filePath: "/audio/a.m4a", fileName: "redo-auto", replaceId: 7 })}>redo-auto</button>
+      <button type="button" onClick={() => { if (items[0]) setTitle(items[0].id, "Meeting"); }}>title</button>
       <ul>
         {items.map((item) => (
           <li key={item.id} data-testid={item.fileName}>
             {item.status}
+            {item.title && `:${item.title}`}
             {item.origin && `:${item.origin}`}
             {item.error && `:${item.error}`}
             {item.status === "failed" && (
@@ -60,6 +62,12 @@ function renderQueue(transcribeFn: (request: TranscribeRequest) => Promise<Trans
 }
 
 describe("QueueContext", () => {
+  it("sets a queue item's displayed title", () => {
+    renderQueue(() => new Promise<TranscribeResponse>(() => {}));
+    fireEvent.click(screen.getByText("add"));
+    fireEvent.click(screen.getByText("title"));
+    expect(screen.getByTestId("a.m4a").textContent).toContain("Meeting");
+  });
   it("sends and retries the same replacement id and explicit language override", async () => {
     const requests: TranscribeRequest[] = [];
     const transcribeFn = vi.fn(async (request: TranscribeRequest) => {

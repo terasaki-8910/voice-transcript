@@ -1,8 +1,7 @@
 // History item actions, rename, and deletion. Opening a transcript is handled by QueueView.
 import { useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { FiTrash, FiTrash2, FiDownload, FiEdit2, FiCheck } from "react-icons/fi";
+import { FiTrash, FiTrash2, FiDownload } from "react-icons/fi";
 import { useI18n } from "../../i18n/I18nContext";
 import { useHistory } from "./HistoryContext";
 import { useHistoryNav } from "./HistoryNavContext";
@@ -10,7 +9,7 @@ import type { HistoryEntry } from "../../lib/tauri";
 import { pickSavePath, exportTranscript, copyToClipboard, listNotes } from "../../lib/tauri";
 import { basename } from "../../lib/path";
 import { useDismissOnOutsideClick } from "../../lib/useDismiss";
-import { isImeComposing } from "../../lib/ime";
+import { EditableTitle } from "./EditableTitle";
 import { CopyMenu } from "../notes/CopyMenu";
 import { formatWithNotes } from "../notes/notesFormat";
 
@@ -118,16 +117,13 @@ export function HistoryRow({
   const { view } = useHistoryNav();
   const actionError = actionErrors.get(item.id);
   const fileName = basename(item.sourceFileName);
-  // A custom title (set via the rename pencil below) takes over the
+  // A custom title (set by clicking the name) takes over the
   // display everywhere a name is shown -- including as the suggested
   // export filename and in the trash/delete confirm dialogs -- renaming
   // never touches sourceFileName itself, which stays the real path
   // trash_audio/delete_history_entry look up by (see HistoryEntry's own
   // comment on why).
   const displayName = item.title ?? fileName;
-  const [renaming, setRenaming] = useState(false);
-  const [titleDraft, setTitleDraft] = useState("");
-  const [renameSaving, setRenameSaving] = useState(false);
   const handleView = () => view(item.id);
 
   // confirm()/pickSavePath()/exportTranscript()/copyToClipboard() can all
@@ -172,30 +168,6 @@ export function HistoryRow({
     }
   };
 
-  const startRename = () => {
-    setTitleDraft(displayName);
-    setRenaming(true);
-  };
-
-  const handleSaveRename = async () => {
-    if (renameSaving) return;
-    setRenameSaving(true);
-    const ok = await rename(item.id, titleDraft);
-    setRenameSaving(false);
-    if (ok) setRenaming(false);
-  };
-
-  const handleRenameKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (isImeComposing(e.nativeEvent)) return;
-    if (e.key === "Enter") {
-      e.preventDefault();
-      void handleSaveRename();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      setRenaming(false);
-    }
-  };
-
   // Both rethrow after reporting (not just catch-and-report) -- CopyMenu
   // awaits these itself to decide whether to flash its "copied" checkmark,
   // so a failure has to actually reject, not resolve silently.
@@ -232,32 +204,10 @@ export function HistoryRow({
       />
       <div className="row-main">
         <div className="row-top">
-          {renaming ? (
-            <input
-              className="filename-input"
-              autoFocus
-              aria-label={t("renameAria")}
-              value={titleDraft}
-              disabled={renameSaving}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onKeyDown={handleRenameKeyDown}
-            />
-          ) : (
-            <span className="filename">{displayName}</span>
-          )}
+          <EditableTitle value={displayName} className="filename" onRename={(title) => rename(item.id, title)} />
           <span className={`chip ${item.status === "success" ? "chip-done" : "chip-failed"}`}>
             {item.status === "success" ? t("statusDone") : t("statusFailed")}
           </span>
-          <button
-            type="button"
-            className="icon-btn row-rename-btn"
-            aria-label={renaming ? t("save") : t("renameAria")}
-            title={renaming ? t("save") : t("renameAria")}
-            disabled={renameSaving}
-            onClick={renaming ? () => void handleSaveRename() : startRename}
-          >
-            {renaming ? <FiCheck aria-hidden="true" /> : <FiEdit2 aria-hidden="true" />}
-          </button>
         </div>
         <div className="row-meta">{item.startedAt.toLocaleString()}</div>
         {actionError && <div className="row-meta fail-reason">{actionError}</div>}
