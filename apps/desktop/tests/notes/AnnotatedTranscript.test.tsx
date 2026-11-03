@@ -90,6 +90,76 @@ describe("AnnotatedTranscript", () => {
     window.getSelection()?.removeAllRanges();
   });
 
+  const selectForToolbar = (container: HTMLElement) => {
+    const textNode = container.querySelector("p")!.firstChild!;
+    select(textNode, 0, textNode, 6);
+    fireEvent.mouseUp(document);
+  };
+
+  it("shows a toolbar only after mouseup on a transcript selection and preserves selection and focus", async () => {
+    const onCopyText = vi.fn(async () => {});
+    const { container } = renderTranscript({ onCopyText });
+    fireEvent.mouseUp(document);
+    expect(screen.queryByRole("toolbar", { name: "Selection actions" })).toBeNull();
+    selectForToolbar(container);
+    const toolbar = screen.getByRole("toolbar", { name: "Selection actions" });
+    expect(toolbar.querySelectorAll(":scope > button")).toHaveLength(4);
+    expect(document.activeElement).not.toBe(toolbar);
+    const copy = screen.getByRole("button", { name: "Copy" });
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    copy.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    expect(window.getSelection()?.toString()).toBe("2GOMCP");
+    fireEvent.click(copy);
+    await waitFor(() => expect(onCopyText).toHaveBeenCalledWith("2GOMCP"));
+    expect(screen.queryByRole("toolbar", { name: "Selection actions" })).toBeNull();
+    expect(window.getSelection()?.toString()).toBe("2GOMCP");
+  });
+
+  it("shows disabled states, the language panel, and passes the chosen range", () => {
+    const onRedoRange = vi.fn();
+    const { container } = renderTranscript({ canTakeNotes: false, canDelete: false, canRedoRange: true, onRedoRange });
+    selectForToolbar(container);
+    expect((screen.getByRole("button", { name: "Add note" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Other language" }));
+    expect(screen.getByRole("menu")).toBeDefined();
+    fireEvent.click(screen.getByRole("menuitem", { name: "English" }));
+    expect(onRedoRange).toHaveBeenCalledWith(0, 6, "en");
+    expect(screen.queryByRole("toolbar", { name: "Selection actions" })).toBeNull();
+  });
+
+  it.each(["selection", "outside", "scroll", "resize", "escape", "context"])("hides the toolbar on %s", (reason) => {
+    const { container } = renderTranscript();
+    selectForToolbar(container);
+    if (reason === "selection") { window.getSelection()?.removeAllRanges(); fireEvent(document, new Event("selectionchange")); }
+    if (reason === "outside") fireEvent.mouseDown(document.body);
+    if (reason === "scroll") fireEvent.scroll(window);
+    if (reason === "resize") fireEvent.resize(window);
+    if (reason === "escape") fireEvent.keyDown(window, { key: "Escape" });
+    if (reason === "context") fireEvent.contextMenu(container.querySelector("p")!, { clientX: 20, clientY: 20 });
+    expect(screen.queryByRole("toolbar", { name: "Selection actions" })).toBeNull();
+  });
+
+  it("keeps a pending highlight through the note popover and clears it on dismissal", () => {
+    const highlights = new Map<string, unknown>();
+    const previousCSS = globalThis.CSS;
+    const previousHighlight = globalThis.Highlight;
+    Object.defineProperty(globalThis, "CSS", { configurable: true, value: { highlights } });
+    Object.defineProperty(globalThis, "Highlight", { configurable: true, value: class { constructor(public range: Range) {} } });
+    try {
+      const { container } = renderTranscript();
+      selectForToolbar(container);
+      fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+      expect(highlights.has("pending-selection")).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(highlights.has("pending-selection")).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, "CSS", { configurable: true, value: previousCSS });
+      Object.defineProperty(globalThis, "Highlight", { configurable: true, value: previousHighlight });
+    }
+  });
+
   it("renders plain text with no popover when nothing is selected", () => {
     const { container } = renderTranscript();
     expect(container.querySelector("p")?.textContent).toBe("2GOMCPについて話しました");

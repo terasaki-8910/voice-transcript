@@ -147,6 +147,22 @@ describe("QueueView", () => {
     expect(list.scrollTop).toBe(80);
   });
 
+  it("renames from a queue reader and updates the queue row after history succeeds", async () => {
+    open.mockResolvedValue(["/audio/a.m4a"]);
+    invoke.mockImplementation((command: string) => Promise.resolve(command === "update_history_title" ? { id: 4, title: "Minutes" } : command === "audio_file_exists" ? true : []));
+    renderView(async () => ({ text: "hello", rendered: "hello", id: 4 }));
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "View" })).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename: a.m4a" }));
+    const input = screen.getByRole("textbox", { name: "Rename" });
+    fireEvent.change(input, { target: { value: "Minutes" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("update_history_title", { id: 4, title: "Minutes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    expect(document.querySelector("main.queue .filename")?.textContent).toBe("Minutes");
+  });
+
   it("transcript edits update matching Queue and History entries", async () => {
     const history: HistoryEntry = {
       id: 4, sourceFileName: "/audio/a.m4a", startedAt: new Date("2026-11-02T00:00:00Z"),

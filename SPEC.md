@@ -165,6 +165,27 @@ history of past runs.
   forward buttons and search results open entries here. Rows still copy and export
   directly; "copy with notes" fetches the row's notes when clicked, since rows no
   longer hold them. Notes are added and edited only in this view.
+- **Reading view polish (added 2026-11-02, from real use).** The back control is
+  a labelled "Back to list" button, and the reader also closes with Cmd/Ctrl+[,
+  a mouse's back button, and a two-finger swipe right on a trackpad (horizontal
+  only, so scrolling never closes it). The text column is about 60 full-width
+  characters wide (60em): 42 left too much empty space in a normal window.
+  Changing the text size keeps the line being read where it was, measured from the
+  top of the visible text. Besides the keys, Cmd/Ctrl with the scroll wheel and a
+  trackpad pinch change it, still for the text only.
+- **Selection actions (revised 2026-11-02, user-requested).** Selecting text shows
+  a small bar just above the selection's first line (below its last line when
+  there is no room) with Copy, Add note, Other language, and Delete. It takes no
+  focus and covers nothing selected, since text is sometimes selected only to read
+  it, and Cmd+C keeps working; it goes away when the selection does, on scrolling,
+  on Escape, or when an action runs. Right-click keeps its menu. While a menu,
+  panel, or note box is open, the acted-on range stays painted in the system
+  selection color through the CSS Custom Highlight API, because focus moving into
+  the menu could otherwise make WebKit drop the visible selection.
+- **Renaming by clicking the name (revised 2026-11-02, user-requested).** Clicking
+  an entry's name, in the History list or in the reader's bar, edits it in place:
+  Enter or clicking away saves, Escape cancels. The pencil icon is gone. A queue
+  item can be renamed in the reader once it has a history entry.
 - **Choosing the language, and transcribing again in another one (added
   2026-11-02, user-reported: English practice sometimes came back translated into
   Japanese).** Whisper does not refuse speech in another language: it outputs the
@@ -708,9 +729,9 @@ history of past runs.
   never creates the database itself, installs Postgres, or manages the
   server.
 - **Renaming (added 2026-09-30, user-requested):** a history entry can be
-  given a custom display title — a pencil icon next to its status chip
-  turns the name into an editable field (Enter/a checkmark to save, Escape
-  to cancel; clearing it back to empty reverts to the default). This is a
+  given a custom display title — clicking the name turns it into an editable
+  field (Enter or clicking away to save, Escape to cancel; clearing it back to
+  empty reverts to the default; a pencil icon did this until 2026-11-02). This is a
   separate `title` column, never an edit to the underlying source file
   name: the file name doubles as the real on-disk path `trash_audio`/
   `delete_history_entry` use to find the audio to trash, so it can never

@@ -156,6 +156,30 @@
   gap: var(--space-2);
 }
 
+/* Sits before the status chip, ahead of the row's remaining blank
+   space (user-specified placement) -- min-width: 0 lets it be
+   squeezed like .filename/.filename-input are allowed to be. */
+.editable-title {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  padding: 0 var(--space-1);
+  margin: 0 calc(-1 * var(--space-1));
+  border-radius: var(--radius-sm);
+  cursor: text;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editable-title:hover {
+  background: color-mix(in srgb, var(--color-ink) 6%, transparent);
+}
+
 .filename {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -184,13 +208,6 @@
 .filename-input:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 1px;
-}
-
-/* Sits right after the status chip, before the row's remaining blank
-   space (user-specified placement) -- flex-shrink: 0 keeps it from being
-   squeezed like .filename/.filename-input are allowed to be. */
-.row-rename-btn {
-  flex-shrink: 0;
 }
 
 .row-meta {

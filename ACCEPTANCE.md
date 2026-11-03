@@ -158,6 +158,17 @@ integration acceptance.
   `packages/core/tests/sidecar.test.ts`, `historyPersistence.test.ts`). The SQL was checked
   once on real Postgres inside a rolled-back transaction (2026-11-02). A real Groq redo
   is manual.
+- **G18** — The reader closes with its labelled back button, Escape, Cmd/Ctrl+[,
+  a mouse back button, and an accumulated horizontal swipe, never on vertical scrolling
+  or while a toolbar, menu, popover, or dialog is open; Cmd/Ctrl+wheel and pinch step
+  the text size; a size change keeps the anchored line at the same distance from the
+  top; selecting text shows the action bar above its first line without moving focus,
+  and it hides on collapse, outside click, scroll, resize, Escape, right-click, or an
+  action; the acted-on range stays highlighted while a menu, panel, or note box is
+  open; clicking a name renames it (Enter or blur saves, Escape cancels, unchanged
+  cancels) (`TranscriptReader.test.tsx`, `readerPosition.test.ts`,
+  `AnnotatedTranscript.test.tsx`, `placeSelectionToolbar.test.ts`,
+  `pendingHighlight.test.ts`, `EditableTitle.test.tsx`, `HistoryView.test.tsx`).
 
 ## H. Transcription history (Postgres)
 - **H1** — Every completed run (CLI or GUI) writes one history record:

@@ -25,6 +25,7 @@ export interface QueueItem {
   id: string;
   filePath: string;
   fileName: string;
+  title?: string;
   status: QueueItemStatus;
   origin?: QueueItemOrigin;
   result?: TranscribeResponse;
@@ -52,6 +53,7 @@ interface QueueContextValue {
   // forever until restart.
   remove: (id: string) => void;
   setNoteCount: (itemId: string, count: number) => void;
+  setTitle: (itemId: string, title: string | undefined) => void;
   setResultText: (transcriptionId: number, text: string) => void;
   applyReplacement: (transcriptionId: number, text: string) => void;
 }
@@ -152,6 +154,10 @@ export function QueueProvider({
     setItems((prev) => prev.map((item) => item.id === itemId ? { ...item, noteCount: count } : item));
   };
 
+  const setTitle = (itemId: string, title: string | undefined) => {
+    setItems((prev) => prev.map((item) => item.id === itemId ? { ...item, title } : item));
+  };
+
   const setResultText = (transcriptionId: number, text: string) => {
     setItems((prev) => prev.map((item) => item.result?.id === transcriptionId ? { ...item, result: { ...item.result, text } } : item));
   };
@@ -198,7 +204,7 @@ export function QueueProvider({
       });
   }, [items, transcribeFn, model, autoDetectLanguage, language, trimSilence]);
 
-  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retranscribe, retry, remove, setNoteCount, setResultText, applyReplacement }), [items]);
+  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retranscribe, retry, remove, setNoteCount, setTitle, setResultText, applyReplacement }), [items]);
 
   return <QueueContext.Provider value={value}>{children}</QueueContext.Provider>;
 }

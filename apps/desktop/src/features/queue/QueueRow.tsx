@@ -70,7 +70,7 @@ export function QueueRow({ item }: { item: QueueItem }) {
   const handleExport = async () => {
     if (!item.result) return;
     try {
-      const path = await pickSavePath(`${item.fileName}.txt`);
+      const path = await pickSavePath(`${item.title ?? item.fileName}.txt`);
       if (!path) return;
       await exportTranscript(path, item.result.text);
       setExportError(undefined);
@@ -114,7 +114,7 @@ export function QueueRow({ item }: { item: QueueItem }) {
     <div className={`row${item.status === "queued" ? " is-queued" : ""}`}>
       <div className="row-main">
         <div className="row-top">
-          <span className="filename">{item.fileName}</span>
+          <span className="filename">{item.title ?? item.fileName}</span>
           <span className={CHIP_CLASS[item.status]}>{statusLabel[item.status]}</span>
         </div>
         {item.status === "transcribing" && item.progress && <ProgressLines progress={item.progress} />}

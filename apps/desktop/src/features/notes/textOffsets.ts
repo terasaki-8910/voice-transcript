@@ -22,7 +22,7 @@ export interface OffsetRange {
 // robust to a start/end container that's an element (a child-index offset)
 // rather than a text node (a character offset), which a manual
 // TreeWalker+charIndex loop would have to special-case by hand.
-function offsetWithin(container: HTMLElement, node: Node, offset: number): number {
+export function offsetWithin(container: HTMLElement, node: Node, offset: number): number {
   const range = document.createRange();
   range.selectNodeContents(container);
   range.setEnd(node, offset);
@@ -52,6 +52,37 @@ export function getSelectionOffsets(container: HTMLElement): OffsetRange | null 
   const end = offsetWithin(container, range.endContainer, range.endOffset);
   if (start === end) return null;
   return { start, end };
+}
+
+// The inverse of getSelectionOffsets. Empty layout nodes such as <br> do
+// not consume raw transcript characters, including at note boundaries.
+export function rangeFromOffsets(container: HTMLElement, start: number, end: number): Range | null {
+  if (start < 0 || end < start || end > container.textContent!.length) return null;
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  let offset = 0;
+  let startPoint: { node: Node; offset: number } | undefined;
+  let endPoint: { node: Node; offset: number } | undefined;
+  while (node) {
+    const length = node.textContent?.length ?? 0;
+    if (!startPoint && start >= offset && start <= offset + length) startPoint = { node, offset: start - offset };
+    if (!endPoint && end >= offset && end <= offset + length) endPoint = { node, offset: end - offset };
+    offset += length;
+    node = walker.nextNode();
+  }
+  if (!startPoint || !endPoint) {
+    if (start === 0 && end === 0 && !container.textContent) {
+      const empty = document.createRange();
+      empty.selectNodeContents(container);
+      empty.collapse(true);
+      return empty;
+    }
+    return null;
+  }
+  const range = document.createRange();
+  range.setStart(startPoint.node, startPoint.offset);
+  range.setEnd(endPoint.node, endPoint.offset);
+  return range;
 }
 
 export interface TextNoteRange {

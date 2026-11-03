@@ -3,7 +3,7 @@
 // place of the Queue/History list. It owns the notes for the transcript it
 // shows; the list's rows only need a count, which comes back through
 // onNoteCountChange.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FiArrowLeft, FiDownload, FiGlobe, FiCheck } from "react-icons/fi";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n/I18nContext";
@@ -19,6 +19,9 @@ import { formatWithNotes } from "../notes/notesFormat";
 import { useTranscriptNotes } from "../notes/useTranscriptNotes";
 import { useTranscriptEditor } from "../notes/useTranscriptEditor";
 import { RecordingBar } from "../recording/RecordingBar";
+import { EditableTitle } from "../history/EditableTitle";
+import { captureReadingAnchor, restoreReadingAnchor } from "./readerPosition";
+import type { ReadingAnchor } from "./readerPosition";
 import "./reader.css";
 
 export interface TranscriptReaderProps {
@@ -28,6 +31,7 @@ export interface TranscriptReaderProps {
   transcriptionId: number | undefined;
   initialNoteCount: number;
   onClose: () => void;
+  onRename?: (title: string) => Promise<boolean>;
   onNoteCountChange: (count: number) => void;
   onTextChange: (text: string) => void;
   language?: string;
@@ -41,9 +45,9 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function TranscriptReader({ title, meta, text, transcriptionId, initialNoteCount, onClose, onNoteCountChange, onTextChange, language, detectedLanguage, audioPath, retranscribe, onRetranscribe }: TranscriptReaderProps) {
+export function TranscriptReader({ title, meta, text, transcriptionId, initialNoteCount, onClose, onRename, onNoteCountChange, onTextChange, language, detectedLanguage, audioPath, retranscribe, onRetranscribe }: TranscriptReaderProps) {
   const { t } = useI18n();
-  const { breakAtPeriod } = useDisplayPreferences();
+  const { breakAtPeriod, transcriptTextScale, increaseTranscriptText, decreaseTranscriptText } = useDisplayPreferences();
   const { model } = useVoiceInputSettings();
   const { setSelection } = useSelection();
   const [knownNoteCount] = useState(initialNoteCount);
@@ -72,6 +76,98 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
   const languageTriggerRef = useRef<HTMLButtonElement>(null);
   useDismissOnOutsideClick(languageOpen, () => { setLanguageOpen(false); languageTriggerRef.current?.focus(); }, languageAnchorRef);
   const readerRef = useRef<HTMLElement>(null);
+  const anchorRef = useRef<ReadingAnchor | null>(null);
+  const previousScaleRef = useRef(transcriptTextScale);
+  const topLimit = () => readerRef.current?.querySelector(".reader-top")?.getBoundingClientRect().bottom ?? 0;
+
+  const recordAnchor = () => {
+    const reader = readerRef.current;
+    const body = reader?.querySelector<HTMLElement>(".reader-text");
+    if (reader && body) anchorRef.current = captureReadingAnchor(reader, body, topLimit());
+  };
+
+  useLayoutEffect(() => {
+    const reader = readerRef.current;
+    const body = reader?.querySelector<HTMLElement>(".reader-text");
+    if (!reader || !body) return;
+    if (previousScaleRef.current !== transcriptTextScale) {
+      document.documentElement.style.setProperty("--transcript-scale", String(transcriptTextScale / 100));
+      if (anchorRef.current) restoreReadingAnchor(reader, body, anchorRef.current);
+      previousScaleRef.current = transcriptTextScale;
+    }
+    recordAnchor();
+  }, [transcriptTextScale]);
+
+  useEffect(() => {
+    const reader = readerRef.current;
+    if (!reader) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; recordAnchor(); });
+    };
+    reader.addEventListener("scroll", onScroll);
+    return () => { reader.removeEventListener("scroll", onScroll); if (frame) cancelAnimationFrame(frame); };
+  }, []);
+
+  useEffect(() => {
+    const reader = readerRef.current;
+    if (!reader) return;
+    let wheelAmount = 0;
+    let wheelAt = 0;
+    let swipeAmount = 0;
+    let swipeAt = 0;
+    let swipeClosed = false;
+    let gestureBaseline = 1;
+    type PinchEvent = Event & { scale: number };
+    const overlayOpen = () => !!document.querySelector(".note-popover, .selection-toolbar, [role='dialog'], [role='menu']");
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        const now = Date.now();
+        if (now - wheelAt > 200) wheelAmount = 0;
+        wheelAt = now;
+        wheelAmount += event.deltaY;
+        while (Math.abs(wheelAmount) >= 50) {
+          if (wheelAmount < 0) { increaseTranscriptText(); wheelAmount += 50; }
+          else { decreaseTranscriptText(); wheelAmount -= 50; }
+        }
+        return;
+      }
+      if (Math.abs(event.deltaX) <= 2 * Math.abs(event.deltaY)) return;
+      const now = Date.now();
+      if (now - swipeAt > 300) { swipeAmount = 0; swipeClosed = false; }
+      swipeAt = now;
+      swipeAmount += event.deltaX;
+      if (!swipeClosed && swipeAmount <= -160) {
+        swipeClosed = true;
+        if (!overlayOpen()) onCloseRef.current();
+      }
+    };
+    const onGestureStart = (event: Event) => { event.preventDefault(); gestureBaseline = (event as PinchEvent).scale; };
+    const onGestureChange = (event: Event) => {
+      event.preventDefault();
+      const scale = (event as PinchEvent).scale;
+      if (scale / gestureBaseline >= 1.15) { increaseTranscriptText(); gestureBaseline = scale; }
+      else if (scale / gestureBaseline <= 1 / 1.15) { decreaseTranscriptText(); gestureBaseline = scale; }
+    };
+    const onGestureEnd = (event: Event) => event.preventDefault();
+    const onMouseBack = (event: MouseEvent) => { if (event.button === 3 && !overlayOpen()) { event.preventDefault(); onCloseRef.current(); } };
+    reader.addEventListener("wheel", onWheel, { passive: false });
+    reader.addEventListener("gesturestart", onGestureStart, { passive: false });
+    reader.addEventListener("gesturechange", onGestureChange, { passive: false });
+    reader.addEventListener("gestureend", onGestureEnd, { passive: false });
+    reader.addEventListener("mouseup", onMouseBack);
+    reader.addEventListener("auxclick", onMouseBack);
+    return () => {
+      reader.removeEventListener("wheel", onWheel);
+      reader.removeEventListener("gesturestart", onGestureStart);
+      reader.removeEventListener("gesturechange", onGestureChange);
+      reader.removeEventListener("gestureend", onGestureEnd);
+      reader.removeEventListener("mouseup", onMouseBack);
+      reader.removeEventListener("auxclick", onMouseBack);
+    };
+  }, [increaseTranscriptText, decreaseTranscriptText]);
   const onCloseRef = useRef(onClose);
   const onNoteCountChangeRef = useRef(onNoteCountChange);
   onCloseRef.current = onClose;
@@ -98,10 +194,12 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
         }
         return;
       }
-      if (event.key !== "Escape") return;
+      const shortcutBack = event.key === "[" && (event.metaKey || event.ctrlKey);
+      if (event.key !== "Escape" && !shortcutBack) return;
       const target = event.target;
       if (target instanceof Element && target.closest("input, textarea, select")) return;
-      if (document.querySelector(".note-popover, [role='dialog'], [role='menu']")) return;
+      if (document.querySelector(".note-popover, .selection-toolbar, [role='dialog'], [role='menu']")) return;
+      if (shortcutBack) event.preventDefault();
       onCloseRef.current();
     };
     // Capture phase: a popover's own Escape handler removes it from the page, and
@@ -210,10 +308,11 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
       <div className="reader-top">
         <RecordingBar />
         <div className="reader-bar">
-          <button type="button" className="icon-btn" aria-label={t("backToList")} title={t("backToList")} onClick={onClose}>
-            <FiArrowLeft aria-hidden="true" />
+          <button type="button" className="reader-back" onClick={onClose}>
+            <FiArrowLeft aria-hidden="true" />{t("backToList")}
           </button>
-          <span className="reader-title" title={title}>{title}</span>
+          {onRename ? <EditableTitle value={title} onRename={onRename} className="reader-title" />
+            : <span className="reader-title" title={title}>{title}</span>}
           {meta && <span className="reader-meta">{meta}</span>}
           <div className="reader-actions">
             {audioPath && transcriptionId !== undefined && <div className="menu-anchor" ref={languageAnchorRef}>
@@ -266,6 +365,7 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
         noteFailures={failures}
         breakAtPeriod={breakAtPeriod}
         className="reader-text"
+        topLimit={topLimit}
         onAddNote={changeNote(add)}
         onUpdateNote={changeNote(update)}
         onDeleteNote={changeNote(remove)}
