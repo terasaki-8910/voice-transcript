@@ -153,6 +153,22 @@ describe("transcribe", () => {
     expect(pipeline.recordHistory).not.toHaveBeenCalled();
   });
 
+  // v0.7.0 regression: the Rust shell sends "replaceId": null for every
+  // ordinary run, which was taken as a redo of row null.
+  it("treats a null replaceId as a new transcription, not a redo", async () => {
+    vi.stubEnv("DATABASE_URL", undefined);
+    const replace = vi.fn(async () => {});
+    const { deps, recordHistory } = makeDeps({ replaceTranscription: replace });
+    const result = await handleTranscribe({ filePath: "a", model: "m", format: "txt", replaceId: null }, deps);
+    expect(result.id).toBe(1);
+    expect(recordHistory).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+    const failing: Transcriber = { transcribe: vi.fn(async () => { throw new Error("pipeline failed"); }) };
+    const failed = makeDeps({ makeTranscriber: () => failing });
+    await expect(handleTranscribe({ filePath: "a", model: "m", format: "txt", replaceId: null }, failed.deps)).rejects.toThrow("pipeline failed");
+    expect(failed.recordHistory).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }), expect.anything());
+  });
+
   it("rejects a redo without a database before audio is touched", async () => {
     vi.stubEnv("DATABASE_URL", undefined);
     const { deps } = makeDeps();
