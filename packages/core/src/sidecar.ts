@@ -129,7 +129,8 @@ export interface TranscribeArgs {
   language?: string;
   format: OutputFormat;
   trimSilence?: boolean; // default false
-  replaceId?: number;
+  // The Rust shell serializes an absent id as null, not by leaving it out.
+  replaceId?: number | null;
 }
 
 export interface TranscribeResponse {
@@ -260,9 +261,10 @@ export async function handleTranscribe(
         dictionaryApplied: opts.dictionaryApplied,
       }));
 
+  const replaceId = args.replaceId ?? undefined;
   // Redo must have a writable history row before spending audio allowance.
-  const replacementDb = args.replaceId === undefined || deps.replaceTranscription ? undefined : createDb();
-  if (args.replaceId !== undefined && !deps.replaceTranscription && !replacementDb) {
+  const replacementDb = replaceId === undefined || deps.replaceTranscription ? undefined : createDb();
+  if (replaceId !== undefined && !deps.replaceTranscription && !replacementDb) {
     throw new Error("DATABASE_URL not set; cannot replace a transcription.");
   }
   if (replacementDb) await ensureSchema(replacementDb, migrationsFolder(env));
@@ -301,12 +303,12 @@ export async function handleTranscribe(
     const dictionary = await fetchDictionarySafe(env, deps);
     const result = applyDictionary(rawResult, dictionary.entries);
     const rendered = render(result, args.format);
-    const written = args.replaceId === undefined
+    const written = replaceId === undefined
       ? await recordHistory(
           { ...historyBase, status: "success", result, startedAt },
           { dictionaryApplied: dictionary.loaded },
         )
-      : (await replace(args.replaceId, { model: args.model, language: args.language, result }), { id: args.replaceId, pending: false });
+      : (await replace(replaceId, { model: args.model, language: args.language, result }), { id: replaceId, pending: false });
     return {
       text: result.text,
       rendered,
@@ -316,7 +318,7 @@ export async function handleTranscribe(
       ...(written.pending ? { historyPending: true } : {}),
     };
   } catch (err) {
-    if (args.replaceId === undefined) await recordHistory({ ...historyBase, status: "failed", startedAt }, { dictionaryApplied: true }); // no transcript, nothing to correct later
+    if (replaceId === undefined) await recordHistory({ ...historyBase, status: "failed", startedAt }, { dictionaryApplied: true }); // no transcript, nothing to correct later
     throw err;
   }
 }
