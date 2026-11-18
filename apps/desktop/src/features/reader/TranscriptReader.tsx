@@ -4,10 +4,10 @@
 // shows; the list's rows only need a count, which comes back through
 // onNoteCountChange.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FiArrowLeft, FiDownload, FiGlobe, FiCheck } from "react-icons/fi";
+import { FiArrowLeft, FiDownload, FiFolder, FiGlobe, FiCheck } from "react-icons/fi";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../../i18n/I18nContext";
-import { addDictionaryEntry, audioFileExists, copyToClipboard, exportTranscript, listNotes, pickSavePath } from "../../lib/tauri";
+import { addDictionaryEntry, audioFileExists, copyToClipboard, exportTranscript, listNotes, pickSavePath, revealAudioFile } from "../../lib/tauri";
 import { languageLabel } from "../../lib/languageLabel";
 import { useDismissOnOutsideClick } from "../../lib/useDismiss";
 import { LANGUAGE_OPTIONS, useVoiceInputSettings } from "../preferences/VoiceInputSettingsContext";
@@ -22,6 +22,7 @@ import { RecordingBar } from "../recording/RecordingBar";
 import { EditableTitle } from "../history/EditableTitle";
 import { captureReadingAnchor, restoreReadingAnchor } from "./readerPosition";
 import type { ReadingAnchor } from "./readerPosition";
+import { fileManagerLabelKey } from "../../lib/fileManager";
 import "./reader.css";
 
 export interface TranscriptReaderProps {
@@ -281,6 +282,18 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
     }
   };
 
+  const handleReveal = async () => {
+    if (!audioPath) return;
+    try {
+      await revealAudioFile(audioPath);
+      setActionError(undefined);
+    } catch (err) {
+      setActionError(errorMessage(err));
+      setAudioExists(undefined);
+      void audioFileExists(audioPath).then(setAudioExists).catch(() => setAudioExists(undefined));
+    }
+  };
+
   const openLanguageMenu = () => {
     if (languageOpen) { setLanguageOpen(false); return; }
     setLanguageOpen(true);
@@ -345,6 +358,12 @@ export function TranscriptReader({ title, meta, text, transcriptionId, initialNo
             <button type="button" className="icon-btn" title={t("export")} aria-label={t("export")} onClick={() => void handleExport()}>
               <FiDownload aria-hidden="true" />
             </button>
+            {audioExists === true && audioPath && (
+              <button type="button" className="icon-btn" title={t(fileManagerLabelKey())}
+                aria-label={t(fileManagerLabelKey())} onClick={() => void handleReveal()}>
+                <FiFolder aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
         {actionError && <div className="row-meta fail-reason">{actionError}</div>}

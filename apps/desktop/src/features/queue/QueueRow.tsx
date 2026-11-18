@@ -1,15 +1,19 @@
 // Queue item actions and status. Opening a transcript is handled by QueueView.
 import { useState } from "react";
-import { FiDownload, FiTrash } from "react-icons/fi";
+import { FiDownload, FiFolder, FiTrash } from "react-icons/fi";
 import { useI18n } from "../../i18n/I18nContext";
 import { useQueue } from "./QueueContext";
 import type { QueueItem } from "./QueueContext";
 import { latestResume } from "./queueProgress";
 import type { QueueProgress } from "./queueProgress";
-import { pickSavePath, exportTranscript, copyToClipboard, listNotes } from "../../lib/tauri";
+import { pickSavePath, exportTranscript, copyToClipboard, listNotes, revealAudioFile } from "../../lib/tauri";
 import { CopyMenu } from "../notes/CopyMenu";
 import { formatWithNotes } from "../notes/notesFormat";
 import { useNav } from "../nav/NavContext";
+import { useOptionalHistory } from "../history/HistoryContext";
+import { useAudioPresence } from "../audio/AudioPresenceContext";
+import { fileManagerLabelKey } from "../../lib/fileManager";
+import { newestHistoryRowFor } from "../history/retry";
 
 const CHIP_CLASS: Record<QueueItem["status"], string> = {
   queued: "chip chip-queued",
@@ -60,8 +64,14 @@ function ProgressLines({ progress }: { progress: QueueProgress }) {
 export function QueueRow({ item }: { item: QueueItem }) {
   const { t } = useI18n();
   const { retry, remove } = useQueue();
+  const history = useOptionalHistory();
+  const { audioExists, recheck } = useAudioPresence();
   const { openQueueReader } = useNav();
   const [exportError, setExportError] = useState<string>();
+  const fileExists = audioExists(item.filePath);
+  const newestHistory = newestHistoryRowFor(item.filePath, history?.items ?? []);
+  const canRetry = item.status === "failed" && fileExists !== false &&
+    (item.replaceId !== undefined || newestHistory?.status !== "success");
 
   // pickSavePath()/exportTranscript() can throw (a denied capability, a
   // closed dialog, an fs error) -- caught so a failure always surfaces
@@ -101,6 +111,21 @@ export function QueueRow({ item }: { item: QueueItem }) {
       setExportError(errorMessage(err));
       throw err;
     }
+  };
+
+  const handleReveal = async () => {
+    try {
+      await revealAudioFile(item.filePath);
+      setExportError(undefined);
+    } catch (err) {
+      setExportError(errorMessage(err));
+      recheck();
+    }
+  };
+
+  const handleRetry = () => {
+    if (item.replaceId !== undefined) retry(item.id);
+    else retry(item.id, newestHistory?.status === "failed" ? newestHistory.id : undefined);
   };
 
   const statusLabel: Record<QueueItem["status"], string> = {
@@ -150,9 +175,15 @@ export function QueueRow({ item }: { item: QueueItem }) {
           <FiDownload aria-hidden="true" />
         </button>
       )}
-      {item.status === "failed" && (
-        <button type="button" className="row-action btn-link" onClick={() => retry(item.id)}>
+      {canRetry && (
+        <button type="button" className="row-action btn-link" onClick={handleRetry}>
           {t("retry")}
+        </button>
+      )}
+      {fileExists === true && (
+        <button type="button" className="row-action icon-btn" title={t(fileManagerLabelKey())}
+          aria-label={t(fileManagerLabelKey())} onClick={() => void handleReveal()}>
+          <FiFolder aria-hidden="true" />
         </button>
       )}
       {(item.status === "done" || item.status === "failed") && (

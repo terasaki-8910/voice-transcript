@@ -87,17 +87,25 @@ export async function recordHistory(db: Db, input: HistoryRecordInput): Promise<
 export async function replaceTranscription(
   db: Db,
   id: number,
-  input: { model: string; language?: string; result: TranscriptResult },
+  input: { model: string; language?: string; result: TranscriptResult; startedAt?: Date },
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    const [row] = await tx.update(transcriptions).set({
+    const [current] = await tx
+      .select({ status: transcriptions.status })
+      .from(transcriptions)
+      .where(eq(transcriptions.id, id))
+      .limit(1);
+    if (!current) throw new Error(`Transcription ${id} not found.`);
+
+    await tx.update(transcriptions).set({
       model: input.model,
       language: input.language ?? null,
       detectedLanguage: input.result.language ?? null,
+      status: "success",
       transcriptText: input.result.text,
       segments: input.result.segments ?? null,
-    }).where(eq(transcriptions.id, id)).returning({ id: transcriptions.id });
-    if (!row) throw new Error(`Transcription ${id} not found.`);
+      ...(current.status === "failed" && input.startedAt ? { startedAt: input.startedAt } : {}),
+    }).where(eq(transcriptions.id, id));
     await tx.delete(transcriptNotes).where(eq(transcriptNotes.transcriptionId, id));
   });
 }

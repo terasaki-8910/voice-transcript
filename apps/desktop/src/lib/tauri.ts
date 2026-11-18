@@ -157,6 +157,14 @@ export function audioFileExists(path: string): Promise<boolean> {
   return invoke("audio_file_exists", { path });
 }
 
+export function audioFilesExist(paths: string[]): Promise<boolean[]> {
+  return invoke("audio_files_exist", { paths });
+}
+
+export function revealAudioFile(path: string): Promise<void> {
+  return invoke("reveal_audio_file", { path });
+}
+
 export function sweepRecordings(retentionDays: number, protectedPaths: string[]): Promise<string[]> {
   return invoke("sweep_recordings", { retentionDays, protectedPaths });
 }

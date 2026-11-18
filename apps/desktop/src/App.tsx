@@ -35,6 +35,7 @@ import { useI18n } from "./i18n/I18nContext";
 import { setMenuLanguage } from "./lib/tauri";
 import { sweepRecordings } from "./lib/tauri";
 import { clearTranscriptUndo } from "./features/notes/useTranscriptEditor";
+import { AudioPresenceProvider } from "./features/audio/AudioPresenceContext";
 
 // Exported for tests -- lets a test wrap it with injectable QueueProvider/
 // HistoryProvider transcribeFn/listHistoryFn props (App() below hardcodes
@@ -109,7 +110,7 @@ export function AppShell() {
     for (const item of replacements) {
       history.applyReplacement(item.replaceId!, {
         text: item.result!.text,
-        language: item.languageOverride?.language,
+        language: item.languageUsed,
         detectedLanguage: item.result!.language,
         model: item.modelUsed!,
       });
@@ -162,6 +163,7 @@ export function App() {
   return (
     <QueueProvider>
       <HistoryProvider>
+        <AudioPresenceProvider>
         <NavProvider>
           <HistoryNavProvider>
             <SelectionProvider>
@@ -173,6 +175,7 @@ export function App() {
             </SelectionProvider>
           </HistoryNavProvider>
         </NavProvider>
+        </AudioPresenceProvider>
       </HistoryProvider>
     </QueueProvider>
   );

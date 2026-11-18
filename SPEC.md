@@ -227,6 +227,28 @@ history of past runs.
   crash-recovered recording) or only failed runs is kept, as are files still in the
   queue. Uploaded files are never touched. At 48 kHz this keeps about 345 MB per hour
   of recording for the period chosen. With no database, nothing is swept.
+- **Retrying a failed entry from History (added 2026-11-18, user-requested: five
+  recordings failed in one day and could only be retried from the Queue, which is
+  empty after a restart).** A failed History row whose audio still exists offers
+  "Retry", and the bulk bar offers it for the selected rows. The run goes through the
+  queue with the current Settings model and language, and on success replaces the
+  failed row in place: it becomes a success row dated by the retry, not a second row.
+  A retry that fails again writes nothing and shows its reason on the row. A retry
+  never adds a row, so Retry is offered only on the newest row for that file (by date)
+  and only while the file is not already queued: of several failed rows for one file
+  only the newest offers it, and a failure followed by a success offers nothing. The
+  Queue's own Retry replaces the file's newest row when that row failed, and is hidden
+  when the newest row is a success (the file was retried from History meanwhile); a
+  file re-added on purpose after an old success can still be retried. Accepted limits, stated
+  rather than hidden: a retry is a redo, so it needs the database at the end of the run
+  and does not use the deferred-history outbox; and with "trash right after
+  transcribing", a retried recording is not trashed automatically.
+- **Show in Finder (added 2026-11-18, user-requested).** History and Queue rows and
+  the reading view show a folder icon while the audio file exists on disk; it reveals
+  the file in Finder (File Explorer on Windows, the file manager on Linux). Existence
+  is checked in one batch for all listed files, again on each history refresh, queue
+  change, trash, and window focus, so a file removed in Finder loses its icon. History
+  rows keep an empty slot where the icon would be, so their icons stay aligned.
 - **Transcript text size (added 2026-11-02, user-requested, for reading minutes
   in the app rather than only copying them out):** Cmd/Ctrl with plus, minus, or
   0 changes the size of transcript body text in Queue and History, in fixed steps

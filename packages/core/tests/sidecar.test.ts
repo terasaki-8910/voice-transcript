@@ -136,7 +136,7 @@ describe("transcribe", () => {
     expect(result).toMatchObject({ id: 9, language: "English" });
     expect(result.historyPending).toBeUndefined();
     expect(replace).toHaveBeenCalledWith(9, expect.objectContaining({
-      language: "en", result: expect.objectContaining({ language: "English" }),
+      language: "en", result: expect.objectContaining({ language: "English" }), startedAt: expect.any(Date),
     }));
     expect(recordHistory).not.toHaveBeenCalled();
   });

@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
@@ -378,6 +379,24 @@ fn trash_if_exists(path: &str) -> bool {
 #[tauri::command]
 pub fn audio_file_exists(path: String) -> bool {
     std::path::Path::new(&path).exists()
+}
+
+#[tauri::command]
+pub fn audio_files_exist(paths: Vec<String>) -> Vec<bool> {
+    paths
+        .iter()
+        .map(|path| std::path::Path::new(path).exists())
+        .collect()
+}
+
+#[tauri::command]
+pub fn reveal_audio_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).exists() {
+        return Err(format!("The audio file no longer exists: {path}"));
+    }
+    app.opener()
+        .reveal_item_in_dir(&path)
+        .map_err(|error| error.to_string())
 }
 
 // Only the app's own recording directory is enumerated, so the webview
@@ -766,6 +785,22 @@ pub async fn delete_note(app: tauri::AppHandle, id: i64) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_files_exist_preserves_order_for_existing_and_missing_paths() {
+        let existing = std::env::temp_dir().join(format!(
+            "voice-transcript-audio-exists-{}",
+            std::process::id()
+        ));
+        std::fs::write(&existing, b"audio").expect("create temporary audio file");
+        let missing = existing.with_extension("missing");
+        let result = audio_files_exist(vec![
+            missing.to_string_lossy().into_owned(),
+            existing.to_string_lossy().into_owned(),
+        ]);
+        std::fs::remove_file(existing).expect("remove temporary audio file");
+        assert_eq!(result, vec![false, true]);
+    }
 
     #[test]
     fn transcript_edit_requests_decode_camel_case() {

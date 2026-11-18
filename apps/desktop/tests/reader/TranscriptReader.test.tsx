@@ -146,6 +146,21 @@ describe("TranscriptReader", () => {
     expect(screen.getAllByRole("menuitem").every((item) => (item as HTMLButtonElement).disabled)).toBe(true);
   });
 
+  it("shows the folder action only while the audio exists", async () => {
+    invoke.mockImplementation((command: string) => command === "audio_file_exists" ? Promise.resolve(true) : Promise.resolve(undefined));
+    const { unmount } = renderReader(0, { audioPath: "/audio/a.wav" });
+    const reveal = await screen.findByRole("button", { name: /Show in/ });
+    fireEvent.click(reveal);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("reveal_audio_file", { path: "/audio/a.wav" }));
+    unmount();
+
+    invoke.mockReset();
+    invoke.mockImplementation((command: string) => command === "audio_file_exists" ? Promise.resolve(false) : Promise.resolve(undefined));
+    renderReader(0, { audioPath: "/audio/missing.wav" });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("audio_file_exists", { path: "/audio/missing.wav" }));
+    expect(screen.queryByRole("button", { name: /Show in/ })).toBeNull();
+  });
+
   it("cancelled confirmation does nothing and includes the note count", async () => {
     invoke.mockImplementation((command: string) => command === "audio_file_exists" ? Promise.resolve(true) : Promise.resolve([note(1)]));
     confirm.mockResolvedValue(false);
