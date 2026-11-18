@@ -163,7 +163,7 @@ export interface SidecarDeps {
   audio?: AudioBackend;
   makeTranscriber?: (apiKey: string) => Transcriber;
   recordHistory?: (input: HistoryRecordInput, opts: { dictionaryApplied: boolean }) => Promise<HistoryWriteResult>;
-  replaceTranscription?: (id: number, input: { model: string; language?: string; result: import("./types.js").TranscriptResult }) => Promise<void>;
+  replaceTranscription?: (id: number, input: { model: string; language?: string; result: import("./types.js").TranscriptResult; startedAt?: Date }) => Promise<void>;
   expiredRecordings?: (paths: string[], olderThanDays: number) => Promise<string[]>;
   // Flushes the pending-history outbox; handleListHistory calls it before listing.
   flushPending?: () => Promise<unknown>;
@@ -269,7 +269,7 @@ export async function handleTranscribe(
   }
   if (replacementDb) await ensureSchema(replacementDb, migrationsFolder(env));
   const replace = deps.replaceTranscription ??
-    ((id: number, input: { model: string; language?: string; result: import("./types.js").TranscriptResult }) =>
+    ((id: number, input: { model: string; language?: string; result: import("./types.js").TranscriptResult; startedAt?: Date }) =>
       replaceTranscription(replacementDb!, id, input));
 
   await audio.assertAvailable();
@@ -308,7 +308,7 @@ export async function handleTranscribe(
           { ...historyBase, status: "success", result, startedAt },
           { dictionaryApplied: dictionary.loaded },
         )
-      : (await replace(replaceId, { model: args.model, language: args.language, result }), { id: replaceId, pending: false });
+      : (await replace(replaceId, { model: args.model, language: args.language, result, startedAt }), { id: replaceId, pending: false });
     return {
       text: result.text,
       rendered,

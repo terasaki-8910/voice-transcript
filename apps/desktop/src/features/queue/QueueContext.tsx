@@ -44,7 +44,8 @@ interface QueueContextValue {
   items: QueueItem[];
   addFiles: (filePaths: string[], origin?: QueueItemOrigin) => void;
   retranscribe: (input: { filePath: string; fileName: string; replaceId: number; language?: string }) => void;
-  retry: (id: string) => void;
+  retryHistoryEntry: (input: { filePath: string; fileName: string; replaceId: number }) => void;
+  retry: (id: string, replaceId?: number) => void;
   // Removes a "done"/"failed" item from the queue list only -- a purely
   // client-side dismissal (the source file and, for "done" items, the
   // already-written history record are both untouched; History has its own
@@ -138,10 +139,15 @@ export function QueueProvider({
     }]);
   };
 
-  const retry = (id: string) => {
+  const retryHistoryEntry = ({ filePath, fileName, replaceId }: { filePath: string; fileName: string; replaceId: number }) => {
+    setItems((prev) => [...prev, { id: makeId(), filePath, fileName, status: "queued", replaceId }]);
+  };
+
+  const retry = (id: string, replaceId?: number) => {
     setItems((prev) =>
       prev.map((item) =>
-        item.id === id ? { ...item, status: "queued", error: undefined, result: undefined, progress: undefined } : item,
+        item.id === id ? { ...item, status: "queued", error: undefined, result: undefined, progress: undefined,
+          ...(replaceId !== undefined ? { replaceId } : {}) } : item,
       ),
     );
   };
@@ -204,7 +210,7 @@ export function QueueProvider({
       });
   }, [items, transcribeFn, model, autoDetectLanguage, language, trimSilence]);
 
-  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retranscribe, retry, remove, setNoteCount, setTitle, setResultText, applyReplacement }), [items]);
+  const value = useMemo<QueueContextValue>(() => ({ items, addFiles, retranscribe, retryHistoryEntry, retry, remove, setNoteCount, setTitle, setResultText, applyReplacement }), [items]);
 
   return <QueueContext.Provider value={value}>{children}</QueueContext.Provider>;
 }
@@ -215,4 +221,8 @@ export function useQueue(): QueueContextValue {
     throw new Error("useQueue must be used within a QueueProvider");
   }
   return ctx;
+}
+
+export function useOptionalQueue(): QueueContextValue | undefined {
+  return useContext(QueueContext) ?? undefined;
 }

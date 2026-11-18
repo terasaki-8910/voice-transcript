@@ -235,7 +235,7 @@ export function HistoryProvider({
     setItems((prev) => {
       const next = prev.map((item) => item.id === id ? {
         ...item, transcriptText: input.text, language: input.language,
-        detectedLanguage: input.detectedLanguage, model: input.model,
+        detectedLanguage: input.detectedLanguage, model: input.model, status: "success" as const,
         noteCount: 0, revision: (item.revision ?? 0) + 1,
       } : item);
       saveCache(next);
@@ -276,4 +276,8 @@ export function useHistory(): HistoryContextValue {
     throw new Error("useHistory must be used within a HistoryProvider");
   }
   return ctx;
+}
+
+export function useOptionalHistory(): HistoryContextValue | undefined {
+  return useContext(HistoryContext) ?? undefined;
 }

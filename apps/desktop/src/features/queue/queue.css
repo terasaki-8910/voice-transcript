@@ -306,6 +306,11 @@
   font-size: 14px;
 }
 
+.icon-slot {
+  width: 22px;
+  height: 22px;
+}
+
 .icon-btn:hover:not(:disabled) {
   background: var(--color-surface-sunken);
   color: var(--color-ink);

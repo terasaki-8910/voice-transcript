@@ -100,6 +100,8 @@ pub fn run() {
             commands::ping,
             commands::transcribe,
             commands::audio_file_exists,
+            commands::audio_files_exist,
+            commands::reveal_audio_file,
             commands::sweep_recordings,
             commands::list_history,
             commands::search_history,

@@ -169,6 +169,23 @@ integration acceptance.
   cancels) (`TranscriptReader.test.tsx`, `readerPosition.test.ts`,
   `AnnotatedTranscript.test.tsx`, `placeSelectionToolbar.test.ts`,
   `pendingHighlight.test.ts`, `EditableTitle.test.tsx`, `HistoryView.test.tsx`).
+- **G19** — A failed History row offers Retry only when its audio exists, no queue
+  item for that file is queued or transcribing, and it is the newest row for that file;
+  Retry (row or bulk, at most one per file) queues the file with the row's `replaceId`
+  and no language override; while it runs the chip shows its queue state, a failure
+  shows the queue item's reason on the row, and success sets the row to success with
+  the retry's start time, while a redo of a success row keeps its date and Done chip.
+  The Queue's Retry for a never-redone item passes the file's newest row as `replaceId`
+  when it failed and is hidden when it succeeded (`historyPersistence.test.ts`,
+  `sidecar.test.ts`, the retry-eligibility, `HistoryView`/`HistoryRow`,
+  `HistoryBulkBar`, `QueueRow`, and `App` tests). A real Groq retry is manual.
+- **G20** — The folder icon appears on History rows, Queue rows, and the reader only
+  when the audio file exists, checked in one `audio_files_exist` call per batch and
+  again on focus; clicking calls `reveal_audio_file`, and a failure shows on that
+  surface and re-checks; a History row without the icon keeps an empty slot
+  (`AudioPresenceContext`, `HistoryView`/`HistoryRow`, `QueueRow`,
+  `TranscriptReader` tests, the Rust `audio_files_exist` test). Revealing in Finder is
+  checked by hand.
 
 ## H. Transcription history (Postgres)
 - **H1** — Every completed run (CLI or GUI) writes one history record:

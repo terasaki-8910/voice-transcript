@@ -1,17 +1,21 @@
 // History item actions, rename, and deletion. Opening a transcript is handled by QueueView.
 import { useRef, useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { FiTrash, FiTrash2, FiDownload } from "react-icons/fi";
+import { FiTrash, FiTrash2, FiDownload, FiFolder } from "react-icons/fi";
 import { useI18n } from "../../i18n/I18nContext";
 import { useHistory } from "./HistoryContext";
 import { useHistoryNav } from "./HistoryNavContext";
 import type { HistoryEntry } from "../../lib/tauri";
-import { pickSavePath, exportTranscript, copyToClipboard, listNotes } from "../../lib/tauri";
+import { pickSavePath, exportTranscript, copyToClipboard, listNotes, revealAudioFile } from "../../lib/tauri";
 import { basename } from "../../lib/path";
 import { useDismissOnOutsideClick } from "../../lib/useDismiss";
 import { EditableTitle } from "./EditableTitle";
 import { CopyMenu } from "../notes/CopyMenu";
 import { formatWithNotes } from "../notes/notesFormat";
+import { useOptionalQueue } from "../queue/QueueContext";
+import { useAudioPresence } from "../audio/AudioPresenceContext";
+import { canRetryHistoryEntry } from "./retry";
+import { fileManagerLabelKey } from "../../lib/fileManager";
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -113,7 +117,11 @@ export function HistoryRow({
   onToggleSelect: (shiftKey: boolean) => void;
 }) {
   const { t } = useI18n();
-  const { trash, remove, rename, actionErrors, reportActionError } = useHistory();
+  const history = useHistory();
+  const { trash, remove, rename, actionErrors, reportActionError } = history;
+  const queue = useOptionalQueue();
+  const queueItems = queue?.items ?? [];
+  const { audioExists, recheck } = useAudioPresence();
   const { view } = useHistoryNav();
   const actionError = actionErrors.get(item.id);
   const fileName = basename(item.sourceFileName);
@@ -124,6 +132,13 @@ export function HistoryRow({
   // trash_audio/delete_history_entry look up by (see HistoryEntry's own
   // comment on why).
   const displayName = item.title ?? fileName;
+  const fileExists = audioExists(item.sourceFileName);
+  const latestReplacement = [...queueItems].reverse().find((queued) => queued.replaceId === item.id);
+  const showReplacementState = item.status === "failed";
+  const replacementRunning = showReplacementState &&
+    (latestReplacement?.status === "queued" || latestReplacement?.status === "transcribing");
+  const retryEligible = canRetryHistoryEntry(item, fileExists, queueItems, history.items);
+  const chipStatus = replacementRunning ? latestReplacement.status : item.status;
   const handleView = () => view(item.id);
 
   // confirm()/pickSavePath()/exportTranscript()/copyToClipboard() can all
@@ -192,6 +207,21 @@ export function HistoryRow({
     }
   };
 
+  const handleReveal = async () => {
+    try {
+      await revealAudioFile(item.sourceFileName);
+    } catch (err) {
+      reportActionError(item.id, errorMessage(err));
+      recheck();
+    }
+  };
+
+  const handleRetry = () => queue?.retryHistoryEntry({
+    filePath: item.sourceFileName,
+    fileName: displayName,
+    replaceId: item.id,
+  });
+
   return (
     <div className={`row${selected ? " is-selected" : ""}`}>
       <input
@@ -205,11 +235,14 @@ export function HistoryRow({
       <div className="row-main">
         <div className="row-top">
           <EditableTitle value={displayName} className="filename" onRename={(title) => rename(item.id, title)} />
-          <span className={`chip ${item.status === "success" ? "chip-done" : "chip-failed"}`}>
-            {item.status === "success" ? t("statusDone") : t("statusFailed")}
+          <span className={`chip ${chipStatus === "success" ? "chip-done" : chipStatus === "queued" ? "chip-queued" : chipStatus === "transcribing" ? "chip-active" : "chip-failed"}`}>
+            {chipStatus === "success" ? t("statusDone") : chipStatus === "queued" ? t("statusQueued") : chipStatus === "transcribing" ? t("statusTranscribing") : t("statusFailed")}
           </span>
         </div>
         <div className="row-meta">{item.startedAt.toLocaleString()}</div>
+        {showReplacementState && latestReplacement?.status === "failed" && latestReplacement.error && (
+          <div className="row-meta fail-reason">{latestReplacement.error}</div>
+        )}
         {actionError && <div className="row-meta fail-reason">{actionError}</div>}
       </div>
       {item.transcriptText !== undefined && (
@@ -232,6 +265,15 @@ export function HistoryRow({
           <FiDownload aria-hidden="true" />
         </button>
       )}
+      {retryEligible && !replacementRunning && (
+        <button type="button" className="row-action btn-link" onClick={handleRetry}>{t("retry")}</button>
+      )}
+      {fileExists === true ? (
+        <button type="button" className="row-action icon-btn" title={t(fileManagerLabelKey())}
+          aria-label={t(fileManagerLabelKey())} onClick={() => void handleReveal()}>
+          <FiFolder aria-hidden="true" />
+        </button>
+      ) : <span className="row-action icon-slot" aria-hidden="true" />}
       <DeleteMenu
         audioTrashed={audioTrashed}
         onTrash={() => void handleTrash()}

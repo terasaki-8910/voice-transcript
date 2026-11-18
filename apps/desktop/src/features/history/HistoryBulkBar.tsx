@@ -7,7 +7,7 @@
 // a row's Delete button), not as two always-visible icons.
 import { useState } from "react";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { FiCopy, FiDownload, FiX } from "react-icons/fi";
+import { FiCopy, FiDownload, FiRotateCw, FiX } from "react-icons/fi";
 import { useI18n } from "../../i18n/I18nContext";
 import { useHistory } from "./HistoryContext";
 import { DeleteMenu } from "./HistoryRow";
@@ -15,6 +15,9 @@ import type { HistoryEntry } from "../../lib/tauri";
 import { copyToClipboard, exportTranscript, pickSavePath } from "../../lib/tauri";
 import { basename } from "../../lib/path";
 import { formatBulkTranscripts } from "./bulkSelection";
+import { useOptionalQueue } from "../queue/QueueContext";
+import { useAudioPresence } from "../audio/AudioPresenceContext";
+import { canRetryHistoryEntry } from "./retry";
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -38,11 +41,24 @@ export function HistoryBulkBar({
   onClear: () => void;
 }) {
   const { t } = useI18n();
-  const { trashedIds, remove, trash } = useHistory();
+  const history = useHistory();
+  const { trashedIds, remove, trash } = history;
+  const queue = useOptionalQueue();
+  const queueItems = queue?.items ?? [];
+  const { audioExists } = useAudioPresence();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>();
   const count = selected.length;
   const hasSelection = count > 0;
+  const eligible = selected.filter((item) => canRetryHistoryEntry(
+    item, audioExists(item.sourceFileName), queueItems, history.items,
+  ));
+  const newestByPath = new Map<string, HistoryEntry>();
+  for (const item of eligible) {
+    const current = newestByPath.get(item.sourceFileName);
+    if (!current || item.startedAt > current.startedAt) newestByPath.set(item.sourceFileName, item);
+  }
+  const retryTargets = eligible.filter((item) => newestByPath.get(item.sourceFileName)?.id === item.id);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -104,6 +120,12 @@ export function HistoryBulkBar({
       }
     });
 
+  const handleRetry = () => run(async () => {
+    for (const item of retryTargets) {
+      queue?.retryHistoryEntry({ filePath: item.sourceFileName, fileName: displayName(item), replaceId: item.id });
+    }
+  });
+
   return (
     <div className="history-bulk-bar" role="toolbar" aria-label={t("bulkToolbarLabel")}>
       <label className="history-bulk-select">
@@ -116,6 +138,10 @@ export function HistoryBulkBar({
         <span>{hasSelection ? t("selectedCount").replace("{count}", String(count)) : t("selectAllEntries")}</span>
       </label>
       <div className="history-bulk-actions">
+        <button type="button" className="icon-btn" title={t("bulkRetry")} aria-label={t("bulkRetry")}
+          disabled={busy || retryTargets.length === 0} onClick={() => void handleRetry()}>
+          <FiRotateCw aria-hidden="true" />
+        </button>
         <button
           type="button"
           className="icon-btn"

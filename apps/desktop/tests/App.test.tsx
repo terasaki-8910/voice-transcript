@@ -79,7 +79,7 @@ describe("App", () => {
 // history.refresh(); this pins that wiring with injectable
 // transcribeFn/listHistoryFn, independent of the real Tauri bridge.
 function AddFilesButton() {
-  const { addFiles, retranscribe } = useQueue();
+  const { addFiles, retranscribe, retryHistoryEntry } = useQueue();
   const { view } = useHistoryNav();
   return (
     <>
@@ -92,6 +92,7 @@ function AddFilesButton() {
       <button type="button" onClick={() => addFiles(["/audio/a.m4a", "/audio/b.m4a"])}>add-two</button>
       <button type="button" onClick={() => view(1)}>view-one</button>
       <button type="button" onClick={() => retranscribe({ filePath: "/audio/a.m4a", fileName: "Meeting", replaceId: 1, language: "en" })}>redo-one</button>
+      <button type="button" onClick={() => retryHistoryEntry({ filePath: "/audio/a.m4a", fileName: "Meeting", replaceId: 1 })}>retry-history-one</button>
     </>
   );
 }
@@ -134,6 +135,31 @@ function AppShellHarness({
 }
 
 describe("AppShell - history refreshes on queue completion", () => {
+  it("promotes a retried failed row with new text and the language actually used", async () => {
+    localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({
+      recordingRetentionDays: -1, autoDetectLanguage: false, language: "fr",
+    }));
+    const row: HistoryEntry = { id: 1, sourceFileName: "/audio/a.m4a", startedAt: new Date(),
+      model: "old", formats: ["txt"], status: "failed", noteCount: 0 };
+    let calls = 0;
+    const listHistoryFn = vi.fn(() => ++calls === 1 ? Promise.resolve([row]) : new Promise<HistoryEntry[]>(() => {}));
+    const requests: TranscribeRequest[] = [];
+    render(<AppShellHarness listHistoryFn={listHistoryFn} transcribeFn={async (request) => {
+      requests.push(request);
+      return { text: "recovered text", rendered: "recovered text", language: "French", id: 1 };
+    }} />);
+    await waitFor(() => expect(listHistoryFn).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByText("retry-history-one"));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0].language).toBe("fr");
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    await waitFor(() => expect(screen.getByText("Done")).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    await waitFor(() => expect(screen.getByRole("main", { name: "a.m4a" }).textContent).toContain("recovered text"));
+    expect(screen.getByRole("button", { name: "Transcribe again in" }).textContent).toContain("French");
+    localStorage.clear();
+  });
+
   it("remounts the open reader with replacement text and keeps it after refresh", async () => {
     localStorage.setItem("voice-transcript-voice-input-settings", JSON.stringify({ recordingRetentionDays: -1 }));
     let row: HistoryEntry = { id: 1, sourceFileName: "/audio/a.m4a", startedAt: new Date(),
