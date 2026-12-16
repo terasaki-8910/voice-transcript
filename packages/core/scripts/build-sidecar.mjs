@@ -13,10 +13,19 @@
 //   2. Use @yao-pkg/pkg, not the original `pkg` package -- the original is
 //      unmaintained and has no prebuilt Node binaries past ~Node 18; the
 //      fork tracks current Node releases (this project requires Node 24).
-import { execFileSync, execSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, cpSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { build } from "esbuild";
+
+// esbuild and pkg run through their own JS APIs, not `npx`. On the Windows
+// runner `npx esbuild` started failing with "Cannot find module
+// ...\packages\esbuild\bin\esbuild" (2026-12-16, v0.7.2 release) with no
+// change on our side: the .bin shim resolved its own location wrongly. An
+// in-process call has no shim, shell, or PATH lookup to go wrong.
+const { exec: pkgExec } = createRequire(import.meta.url)("@yao-pkg/pkg");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const coreRoot = join(here, "..");
@@ -25,13 +34,6 @@ const desktopSrcTauri = join(coreRoot, "..", "..", "apps", "desktop", "src-tauri
 const binariesDir = join(desktopSrcTauri, "binaries");
 const migrationsSrc = join(coreRoot, "src", "db", "migrations");
 const migrationsDest = join(desktopSrcTauri, "resources", "db-migrations");
-
-// On Windows, npx resolves to npx.cmd, which execFileSync can't launch
-// without a shell (ENOENT) -- confirmed by a real CI failure, 2026-07-13.
-// Scoped to win32 only so macOS/Linux (where npx is a plain executable)
-// don't pick up Node's shell:true argument-escaping deprecation warning
-// (DEP0190) for no reason.
-const useShell = process.platform === "win32";
 
 function pkgTargetFor(platform, arch) {
   const platformMap = { darwin: "macos", linux: "linux", win32: "win" };
@@ -48,11 +50,16 @@ mkdirSync(dirname(bundlePath), { recursive: true });
 mkdirSync(binariesDir, { recursive: true });
 
 console.log("[sidecar] bundling src/sidecar-bin.ts -> CJS ...");
-execFileSync(
-  "npx",
-  ["esbuild", "src/sidecar-bin.ts", "--bundle", "--platform=node", "--target=node20", "--format=cjs", `--outfile=${bundlePath}`],
-  { cwd: coreRoot, stdio: "inherit", shell: useShell },
-);
+await build({
+  absWorkingDir: coreRoot,
+  entryPoints: ["src/sidecar-bin.ts"],
+  bundle: true,
+  platform: "node",
+  target: "node20",
+  format: "cjs",
+  outfile: bundlePath,
+  logLevel: "info",
+});
 
 const targetTriple = execSync("rustc --print host-tuple").toString().trim();
 const extension = process.platform === "win32" ? ".exe" : "";
@@ -62,11 +69,7 @@ const finalPath = join(binariesDir, finalName);
 console.log(`[sidecar] compiling standalone binary for ${targetTriple} via @yao-pkg/pkg ...`);
 const pkgTarget = pkgTargetFor(process.platform, process.arch);
 if (existsSync(finalPath)) rmSync(finalPath);
-execFileSync("npx", ["@yao-pkg/pkg", bundlePath, "--target", pkgTarget, "--output", finalPath], {
-  cwd: coreRoot,
-  stdio: "inherit",
-  shell: useShell,
-});
+await pkgExec([bundlePath, "--target", pkgTarget, "--output", finalPath]);
 
 console.log(`[sidecar] built ${finalPath}`);
 
