@@ -26,6 +26,7 @@ export const translations = {
     statusFailed: "Failed",
     progressParts: "{done} of {total} parts done",
     progressRateLimitWait: "Waiting for Groq's free-tier limit to reset. Resumes around {time}.",
+    progressRateLimitResuming: "The wait for Groq's free-tier limit is over. Resuming transcription.",
     progressOverBudget:
       "{minutes} min of audio is over the free tier's {budget} min per hour, so the rest waits for the limit to reset.",
     historyPending:
@@ -223,6 +224,7 @@ export const translations = {
     statusFailed: "失敗",
     progressParts: "{total} パート中 {done} パート完了",
     progressRateLimitWait: "Groq の無料枠の上限に達したため待機中です。{time} ごろ再開します。",
+    progressRateLimitResuming: "Groq の無料枠の待機が終わりました。文字起こしを再開しています。",
     progressOverBudget: "音声が {minutes} 分あり、無料枠（1 時間あたり {budget} 分）を超えるため、超えた分は枠が空いてから処理します。",
     historyPending:
       "データベースにつながらないため、まだ履歴に入っていません。つながったら自動で追加されます（アプリを終了しても消えません）。",

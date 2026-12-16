@@ -74,21 +74,38 @@ export function formatWait(ms: number): string {
   return `${String(s)}s`;
 }
 
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+// How often a wait looks at the wall clock. Timers count on a clock that
+// stops while the computer sleeps (on macOS, Node's setTimeout does not
+// advance during system sleep), so a single setTimeout for a 40-minute
+// rate-limit wait ran an hour late after the lid was closed for an hour.
+// Re-checking Date.now() on short ticks resumes within one tick of waking.
+const WALL_CLOCK_TICK_MS = 15_000;
+
+// Resolves once `ms` of wall-clock time has passed, sleep included, or
+// rejects with the signal's reason as soon as it aborts.
+export function wallClockSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  const deadline = Date.now() + ms;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason);
       return;
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const onAbort = () => {
       clearTimeout(timer);
       reject(signal?.reason);
     };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
+    const tick = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+        return;
+      }
+      timer = setTimeout(tick, Math.min(remaining, WALL_CLOCK_TICK_MS));
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
+    tick();
   });
 }
 
@@ -127,7 +144,7 @@ export class GroqClient implements Transcriber {
     this.maxRetries = opts.maxRetries ?? MAX_RETRIES;
     this.maxRateLimitWaits = opts.maxRateLimitWaits ?? MAX_RATE_LIMIT_WAITS;
     this.maxRateLimitWaitMs = opts.maxRateLimitWaitMs ?? MAX_RATE_LIMIT_WAIT_MS;
-    this.sleep = opts.sleep ?? abortableSleep;
+    this.sleep = opts.sleep ?? wallClockSleep;
     this.now = opts.now ?? Date.now;
   }
 

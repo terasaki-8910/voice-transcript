@@ -241,11 +241,91 @@ describe("QueueRow progress", () => {
     expect(screen.getByText(/150 min of audio is over the free tier's 120 min per hour/)).toBeDefined();
     expect(screen.getByText("1 of 5 parts done")).toBeDefined();
 
-    const resumeAt = "2026-10-12T10:16:40.000Z";
+    const resumeAt = new Date(Date.now() + 990_000).toISOString();
     act(() => emit?.({ runId, event: { type: "rate-limit-wait", chunk: 4, total: 5, waitSeconds: 990, resumeAt } }));
     const time = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit" }).format(new Date(resumeAt));
     expect(screen.getByText(`Waiting for Groq's free-tier limit to reset. Resumes around ${time}.`)).toBeDefined();
     expect(screen.queryByText("1 of 5 parts done")).toBeNull();
   });
-});
 
+  // 2026-12-16: the Mac slept through a wait; the row kept saying "Resumes
+  // around 12:07" long after 12:07 while the retry was in flight.
+  it("says it is resuming once the wait's end time passes, without a new event", async () => {
+    let emit: ((p: TranscribeProgress) => void) | undefined;
+    const requests: TranscribeRequest[] = [];
+    render(
+      <RowHarness
+        transcribeFn={(r) => {
+          requests.push(r);
+          return new Promise<TranscribeResponse>(() => {});
+        }}
+        subscribeProgressFn={async (handler) => {
+          emit = handler;
+          return () => {};
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByText("add"));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    const runId = requests[0].runId;
+
+    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00.000Z") });
+    try {
+      const resumeAt = "2026-12-16T03:07:00.000Z";
+      act(() => emit?.({ runId, event: { type: "rate-limit-wait", chunk: 2, total: 3, waitSeconds: 2820, resumeAt } }));
+      expect(screen.getByText(/Waiting for Groq's free-tier limit to reset/)).toBeDefined();
+
+      // The computer sleeps past the resume time; the interval catches up after waking.
+      vi.setSystemTime(Date.parse(resumeAt) + 58 * 60_000);
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+      expect(screen.getByText("The wait for Groq's free-tier limit is over. Resuming transcription.")).toBeDefined();
+      expect(screen.queryByText(/Resumes around/)).toBeNull();
+
+      // A new 429 on the retry goes back to stating when it resumes.
+      act(() =>
+        emit?.({
+          runId,
+          event: { type: "rate-limit-wait", chunk: 2, total: 3, waitSeconds: 600, resumeAt: new Date(Date.now() + 600_000).toISOString() },
+        }),
+      );
+      expect(screen.getByText(/Resumes around/)).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("brings the label up to date as soon as the window regains focus", async () => {
+    let emit: ((p: TranscribeProgress) => void) | undefined;
+    const requests: TranscribeRequest[] = [];
+    render(
+      <RowHarness
+        transcribeFn={(r) => {
+          requests.push(r);
+          return new Promise<TranscribeResponse>(() => {});
+        }}
+        subscribeProgressFn={async (handler) => {
+          emit = handler;
+          return () => {};
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByText("add"));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    const runId = requests[0].runId;
+
+    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00.000Z") });
+    try {
+      const resumeAt = "2026-12-16T03:07:00.000Z";
+      act(() => emit?.({ runId, event: { type: "rate-limit-wait", chunk: 2, total: 3, waitSeconds: 2820, resumeAt } }));
+      vi.setSystemTime(Date.parse(resumeAt) + 1_000);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(screen.getByText("The wait for Groq's free-tier limit is over. Resuming transcription.")).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -1,7 +1,7 @@
 // ACCEPTANCE D1: the API client retries 429/5xx with backoff up to a bounded
 // attempt count, then fails with a clear error. Pins `GroqClient` in src/groq.ts.
-import { describe, it, expect, vi } from "vitest";
-import { GroqClient, GroqApiError, parseRetryAfterMs, formatWait } from "../src/groq.js";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { GroqClient, GroqApiError, parseRetryAfterMs, formatWait, wallClockSleep } from "../src/groq.js";
 import type { TranscribeParams } from "../src/types.js";
 
 const params: TranscribeParams = {
@@ -237,5 +237,59 @@ describe("formatWait", () => {
     expect(formatWait(45_000)).toBe("45s");
     expect(formatWait(992_500)).toBe("16m33s");
     expect(formatWait(65 * 60_000)).toBe("1h05m");
+  });
+});
+
+// A rate-limit wait spans most of an hour, so the computer may sleep through
+// it. Timers stop while it sleeps (on macOS, Node's setTimeout counts on a
+// clock that does not advance during system sleep), so one long timer ended
+// as late as the sleep was long: a wait due at 12:07 retried at 13:05 after
+// the lid was closed for an hour (2026-12-16). vi.setSystemTime moves the
+// wall clock without firing timers -- the same thing sleep does.
+describe("wallClockSleep", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("ends within one tick of waking when the computer slept past the deadline", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00Z") });
+    let done = false;
+    void wallClockSleep(47 * 60_000).then(() => {
+      done = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(7 * 60_000); // awake for 7 minutes
+    vi.setSystemTime(Date.now() + 58 * 60_000); // lid closed for 58 minutes
+    expect(done).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(done).toBe(true);
+  });
+
+  it("waits the full time when the computer stays awake", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00Z") });
+    let done = false;
+    void wallClockSleep(16 * 60_000).then(() => {
+      done = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(16 * 60_000 - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+  });
+
+  it("rejects with the abort reason, before or during the wait", async () => {
+    vi.useFakeTimers();
+    const already = new AbortController();
+    already.abort(new Error("already aborted"));
+    await expect(wallClockSleep(60_000, already.signal)).rejects.toThrow("already aborted");
+
+    const controller = new AbortController();
+    const sleeping = wallClockSleep(60 * 60_000, controller.signal);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    controller.abort(new Error("sibling chunk failed"));
+    await expect(sleeping).rejects.toThrow("sibling chunk failed");
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
