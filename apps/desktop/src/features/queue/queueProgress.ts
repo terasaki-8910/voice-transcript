@@ -41,3 +41,15 @@ export function latestResume(progress: QueueProgress): string | undefined {
   if (times.length === 0) return undefined;
   return times.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b));
 }
+
+export type WaitStatus = { kind: "waiting"; resumeAt: string } | { kind: "resuming" };
+
+// What a row says about rate-limit waits at `now`: when the last one ends, or
+// -- once that time has passed but no part has reported back yet -- that the
+// run is resuming. Without this the row kept promising a resume time that was
+// already in the past while the retry was in flight.
+export function waitStatus(progress: QueueProgress, now: number): WaitStatus | undefined {
+  const resumeAt = latestResume(progress);
+  if (resumeAt === undefined) return undefined;
+  return Date.parse(resumeAt) <= now ? { kind: "resuming" } : { kind: "waiting", resumeAt };
+}

@@ -4,7 +4,7 @@ import { FiDownload, FiFolder, FiTrash } from "react-icons/fi";
 import { useI18n } from "../../i18n/I18nContext";
 import { useQueue } from "./QueueContext";
 import type { QueueItem } from "./QueueContext";
-import { latestResume } from "./queueProgress";
+import { waitStatus } from "./queueProgress";
 import type { QueueProgress } from "./queueProgress";
 import { pickSavePath, exportTranscript, copyToClipboard, listNotes, revealAudioFile } from "../../lib/tauri";
 import { CopyMenu } from "../notes/CopyMenu";
@@ -14,6 +14,7 @@ import { useOptionalHistory } from "../history/HistoryContext";
 import { useAudioPresence } from "../audio/AudioPresenceContext";
 import { fileManagerLabelKey } from "../../lib/fileManager";
 import { newestHistoryRowFor } from "../history/retry";
+import { useWallClock } from "../../lib/useWallClock";
 
 const CHIP_CLASS: Record<QueueItem["status"], string> = {
   queued: "chip chip-queued",
@@ -27,17 +28,24 @@ function errorMessage(err: unknown): string {
 }
 
 // What a transcribing row says beyond its chip: that the file is over the
-// free tier's hourly budget, and either when a rate-limit wait ends or how
-// many parts are done. A wait can run most of an hour, so it states the
-// resume time rather than leaving the row looking stuck.
+// free tier's hourly budget, and either when a rate-limit wait ends (or, once
+// that time has passed, that it is resuming) or how many parts are done. A
+// wait can run most of an hour, so it states the resume time rather than
+// leaving the row looking stuck.
 function ProgressLines({ progress }: { progress: QueueProgress }) {
   const { t, lang } = useI18n();
-  const resumeAt = latestResume(progress);
-  const time = resumeAt
-    ? new Intl.DateTimeFormat(lang === "ja" ? "ja-JP" : "en-US", { hour: "2-digit", minute: "2-digit" }).format(
-        new Date(resumeAt),
-      )
-    : undefined;
+  const hasWait = Object.keys(progress.waits).length > 0;
+  const now = useWallClock(hasWait);
+  const wait = waitStatus(progress, now);
+  let waitLine: string | undefined;
+  if (wait?.kind === "waiting") {
+    const time = new Intl.DateTimeFormat(lang === "ja" ? "ja-JP" : "en-US", { hour: "2-digit", minute: "2-digit" }).format(
+      new Date(wait.resumeAt),
+    );
+    waitLine = t("progressRateLimitWait").replace("{time}", time);
+  } else if (wait?.kind === "resuming") {
+    waitLine = t("progressRateLimitResuming");
+  }
   return (
     <>
       {progress.overBudget && (
@@ -47,8 +55,8 @@ function ProgressLines({ progress }: { progress: QueueProgress }) {
             .replace("{budget}", String(Math.round(progress.overBudget.budgetSeconds / 60)))}
         </div>
       )}
-      {time ? (
-        <div className="row-meta">{t("progressRateLimitWait").replace("{time}", time)}</div>
+      {waitLine ? (
+        <div className="row-meta">{waitLine}</div>
       ) : (
         progress.total !== undefined &&
         progress.total > 1 && (

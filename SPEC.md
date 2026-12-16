@@ -46,6 +46,12 @@ history of past runs.
   When one chunk fails for good, the others are aborted rather than left
   sleeping. The GUI row shows the over-budget notice, parts done, and the
   time a wait ends (streamed from the sidecar while the run is in progress).
+  Waits are measured on the wall clock, sleep included (added 2026-12-16,
+  user-reported: a wait due at 12:07 retried at 13:05 after the lid was
+  closed for an hour, because timers stop during system sleep): the sidecar
+  re-checks the time every 15 s, so after waking it retries within one tick.
+  Once the stated time has passed with no part reporting back, the row says
+  it is resuming instead of a resume time in the past.
 - **Auth:** `GROQ_API_KEY` read from the environment only.
 
 ## Architecture (monorepo)
