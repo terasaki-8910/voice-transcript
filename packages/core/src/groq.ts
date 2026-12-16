@@ -81,10 +81,15 @@ export function formatWait(ms: number): string {
 // Re-checking Date.now() on short ticks resumes within one tick of waking.
 const WALL_CLOCK_TICK_MS = 15_000;
 
-// Resolves once `ms` of wall-clock time has passed, sleep included, or
-// rejects with the signal's reason as soon as it aborts.
+// Resolves once `ms` has passed on either clock -- the wall clock (which
+// counts sleep) or the monotonic one (which ignores the wall clock being set
+// back) -- so it never ends later than a plain setTimeout would. Rejects with
+// the signal's reason as soon as it aborts. A non-finite `ms` resolves at
+// once, as setTimeout treats it.
 export function wallClockSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  const deadline = Date.now() + ms;
+  const waitMs = Number.isFinite(ms) ? ms : 0;
+  const wallDeadline = Date.now() + waitMs;
+  const monoDeadline = performance.now() + waitMs;
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(signal.reason);
@@ -96,7 +101,7 @@ export function wallClockSleep(ms: number, signal?: AbortSignal): Promise<void> 
       reject(signal?.reason);
     };
     const tick = () => {
-      const remaining = deadline - Date.now();
+      const remaining = Math.min(wallDeadline - Date.now(), monoDeadline - performance.now());
       if (remaining <= 0) {
         signal?.removeEventListener("abort", onAbort);
         resolve();
