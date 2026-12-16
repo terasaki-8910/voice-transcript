@@ -247,12 +247,16 @@ describe("formatWait", () => {
 // the lid was closed for an hour (2026-12-16). vi.setSystemTime moves the
 // wall clock without firing timers -- the same thing sleep does.
 describe("wallClockSleep", () => {
+  // setSystemTime moves Date but not performance.now -- the wall clock and the
+  // monotonic clock, as sleep moves one and not the other.
+  const FAKED: NonNullable<Parameters<typeof vi.useFakeTimers>[0]>["toFake"] = ["setTimeout", "clearTimeout", "Date", "performance"];
+
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it("ends within one tick of waking when the computer slept past the deadline", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00Z") });
+    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00Z"), toFake: FAKED });
     let done = false;
     void wallClockSleep(47 * 60_000).then(() => {
       done = true;
@@ -267,7 +271,7 @@ describe("wallClockSleep", () => {
   });
 
   it("waits the full time when the computer stays awake", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00Z") });
+    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00Z"), toFake: FAKED });
     let done = false;
     void wallClockSleep(16 * 60_000).then(() => {
       done = true;
@@ -280,7 +284,7 @@ describe("wallClockSleep", () => {
   });
 
   it("rejects with the abort reason, before or during the wait", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: FAKED });
     const already = new AbortController();
     already.abort(new Error("already aborted"));
     await expect(wallClockSleep(60_000, already.signal)).rejects.toThrow("already aborted");
@@ -290,6 +294,25 @@ describe("wallClockSleep", () => {
     await vi.advanceTimersByTimeAsync(20 * 60_000);
     controller.abort(new Error("sibling chunk failed"));
     await expect(sleeping).rejects.toThrow("sibling chunk failed");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not run long when the wall clock is set back during the wait", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-16T02:20:00Z"), toFake: FAKED });
+    let done = false;
+    void wallClockSleep(10 * 60_000).then(() => {
+      done = true;
+    });
+
+    vi.setSystemTime(Date.now() - 60 * 60_000); // clock set back an hour
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(done).toBe(true);
+  });
+
+  it("resolves at once for a non-finite wait instead of spinning", async () => {
+    vi.useFakeTimers({ toFake: FAKED });
+    await expect(wallClockSleep(Number.NaN)).resolves.toBeUndefined();
+    await expect(wallClockSleep(Number.POSITIVE_INFINITY)).resolves.toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
 });
